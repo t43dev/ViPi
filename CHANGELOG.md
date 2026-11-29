@@ -17,10 +17,16 @@ Android 0.4.0.
 - **Android: the app shows its version and build number** next to its name at the top of the settings screen.
 
 ### Fixed
-- **A word typed twice stays Vietnamese** (all platforms, Vietnamese · English typing; from Vikey). `his his` gave `his his` and switched to English, though the laugh `hí hí` was meant: `hí` is rare in the word lists and `his` very common. Real text doubles `hí` ten times more often than `his`, so the second `his` now turns both words into `hí hí`, and a third stays `hí`. The same for `hé hé`, `kên kên`, `tóp tóp`, `rè rè`. `his` alone, `yes yes` and `test test` stay English. Typing each of the 8,000 most common English words twice, 6 change; single words are unchanged. Backspace cannot undo this two-word fix (like the other two-word fixes).
 - **iPhone and iPad: the keyboard no longer stays on the 123 page after a number field.** Moving from a number field to a text field without closing the keyboard brings the letters back.
 - **iPhone and iPad: Chinese candidates no longer pile on top of each other.** On a device, typing Pinyin past the first syllable (`nih`, `nihao`) drew all candidates in one black smudge at the start of the bar; candidates of two or more characters also kept the width of a single one.
 - **iPhone and iPad: Chinese candidates of two or more characters stay on one line.** Now and then, typing Pinyin, a candidate like `你好` was squeezed to the width of one character and drawn as `你` above `好`, cut off by the bar. It happened when the candidates changed from one key to the next and a button was reused for a longer word.
+
+## 0.5.8 · 2026-11-29
+
+macOS 0.5.8 and iPhone and iPad 0.1.2. Android and HarmonyOS get this fix with their next build.
+
+### Fixed
+- **A word typed twice stays Vietnamese** (all platforms, Vietnamese · English typing; from Vikey). `his his` gave `his his` and switched to English, though the laugh `hí hí` was meant: `hí` is rare in the word lists and `his` very common. Real text doubles `hí` ten times more often than `his`, so the second `his` now turns both words into `hí hí`, and a third stays `hí`. The same for `hé hé`, `kên kên`, `tóp tóp`, `rè rè`. `his` alone, `yes yes` and `test test` stay English. Typing each of the 8,000 most common English words twice, 6 change; single words are unchanged. Backspace cannot undo this two-word fix (like the other two-word fixes).
 
 ## 0.5.7 · 2026-11-19
 
