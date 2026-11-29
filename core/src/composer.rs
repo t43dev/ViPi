@@ -12,7 +12,7 @@ use crate::autoswitch::AutoSwitch;
 use crate::bigram::BigramModel;
 use crate::convert::ChineseConverter;
 use crate::pinyin::{PinyinCandidate, PinyinDictionary, PinyinEngine};
-use crate::telex::{MacroTable, TelexEngine, TextEdit, VietnameseLexicon};
+use crate::telex::{render, MacroTable, TelexEngine, TextEdit, VietnameseLexicon};
 use crate::userdict::PinyinUserDictionary;
 use crate::CoreError;
 
@@ -270,7 +270,7 @@ impl Composer {
         self.auto_switch_enabled = on && self.auto_switch_tables.is_some();
         if !self.auto_switch_enabled {
             if let Some(a) = &mut self.auto_switch_tables {
-                a.remember(None, false, None);
+                a.remember(None, false, None, false);
             }
         }
     }
@@ -342,7 +342,7 @@ impl Composer {
         self.undo = None;
         self.undone_keys = None;
         if let Some(a) = &mut self.auto_switch_tables {
-            a.remember(None, false, None);
+            a.remember(None, false, None, false);
         }
         self.english_word.clear();
         self.telex.reset();
@@ -416,10 +416,10 @@ impl Composer {
         self.auto_switch_enabled && self.auto_switch_paused_until.is_none_or(|t| Instant::now() >= t)
     }
 
-    fn remember(&mut self, word: Option<Vec<char>>, vietnamese: bool, shown: Option<String>) {
+    fn remember(&mut self, word: Option<Vec<char>>, vietnamese: bool, shown: Option<String>, switched: bool) {
         if self.auto_switch_enabled {
             if let Some(a) = &mut self.auto_switch_tables {
-                a.remember(word, vietnamese, shown);
+                a.remember(word, vietnamese, shown, switched);
             }
         }
     }
@@ -446,7 +446,7 @@ impl Composer {
             // xoá ra ngoài từ đang gõ: từ đã nhớ làm ngữ cảnh không còn chắc đứng ngay trước con trỏ, quên nó đi
             // (không thì sửa ngược "thí makes" sẽ xoá lùi vào chữ khác)
             if self.telex.is_empty() {
-                self.remember(None, false, None);
+                self.remember(None, false, None, false);
                 self.after_digit = false;
                 // xoá dần phần mã ("a1" ⌫): hết số thì chữ gõ tiếp lại là tiếng Việt
                 self.in_code = self.in_code.saturating_sub(1);
@@ -511,7 +511,8 @@ impl Composer {
                     }
                 }
                 let kept = edit.is_none().then(|| shown.clone());
-                self.remember((a == ' ' && !word.is_empty()).then_some(word.clone()), true, kept);
+                let switched = switch_to.is_some();
+                self.remember((a == ' ' && !word.is_empty()).then_some(word.clone()), true, kept, switched);
                 if let Some(edit) = edit {
                     self.telex.reset();
                     let undo = (a != '\r' && undoable).then(|| (shown, word, Mode::Vietnamese));
@@ -547,7 +548,12 @@ impl Composer {
         undo: Option<(String, Vec<char>, Mode)>,
     ) -> KeyResult {
         if let Some(m) = switch_to {
+            let switched = self.auto_switch_tables.as_mut().and_then(|a| a.take_switched());
+            let from_vietnamese = self.mode == Mode::Vietnamese;
             self.set_mode(m);
+            if let Some(a) = &mut self.auto_switch_tables {
+                a.keep_switched(switched, from_vietnamese);
+            }
             if let Some((text, keys, mode)) = undo {
                 self.undo = Some(Undo {
                     break_gone: false,
@@ -577,7 +583,7 @@ impl Composer {
         }
         if key == Key::Backspace {
             if self.english_word.pop().is_none() {
-                self.remember(None, false, None);
+                self.remember(None, false, None, false);
             }
             return KeyResult::pass();
         }
@@ -596,13 +602,19 @@ impl Composer {
         let mut text =
             if is_space && started { self.english_macros.as_ref().and_then(|m| m.expansion(&word_str)) } else { None };
         let mut switch_to = None;
+        let mut before = None;
         // từ vừa được trả lại bằng Backspace thì giữ như đã gõ
         let undone = self.undone_keys.take().is_some_and(|k| k == word);
         // tự đổi: chữ Telex gõ ở chế độ tiếng Anh ("treen") → chữ tiếng Việt, sang tiếng Việt
         if text.is_none() && started && !undone && self.active_auto_switch(typed) {
-            if let Some(v) =
-                self.auto_switch_tables.as_ref().and_then(|t| t.vietnamese_for(&word, self.telex.modern_tone_style))
-            {
+            let tables = self.auto_switch_tables.as_ref();
+            if let Some(v) = tables.and_then(|t| t.vietnamese_for(&word, self.telex.modern_tone_style)) {
+                // từ vừa được trả lại tiếng Anh, gõ lần nữa ("his his"): đổi cả từ trước ("hí hí", Vikey D69)
+                if tables.is_some_and(|t| t.repeats_previous(&word)) {
+                    before = tables
+                        .and_then(|t| t.repeat_keys())
+                        .map(|k| (k.len(), render(k, self.telex.modern_tone_style, true)));
+                }
                 text = Some(v);
                 switch_to = Some(Mode::Vietnamese);
             }
@@ -617,11 +629,17 @@ impl Composer {
             text = self.auto_switch_tables.as_ref().and_then(|t| t.english_for(&word));
         }
         let backspaces = word.len();
-        self.remember((ascii == Some(' ') && !word.is_empty()).then_some(word.clone()), false, None);
-        let undo = (ascii != Some('\r')).then(|| (word_str, word, Mode::English));
-        match text {
-            Some(text) => self.word_end_result(TextEdit::new(backspaces, text), switch_to, undo),
-            None => KeyResult::pass(),
+        let switched = switch_to.is_some();
+        self.remember((ascii == Some(' ') && !word.is_empty()).then_some(word.clone()), false, None, switched);
+        // sửa hai từ thì Backspace không hoàn tác (D20)
+        let undo = (ascii != Some('\r') && before.is_none()).then(|| (word_str, word, Mode::English));
+        match (text, before) {
+            (Some(text), Some((typed, b))) => {
+                let edit = TextEdit::new(typed + 1 + backspaces, format!("{b} {text}"));
+                self.word_end_result(edit, switch_to, undo)
+            }
+            (Some(text), None) => self.word_end_result(TextEdit::new(backspaces, text), switch_to, undo),
+            (None, _) => KeyResult::pass(),
         }
     }
 

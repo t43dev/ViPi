@@ -17,6 +17,8 @@ pub struct AutoSwitch {
     english_table: SortedTable,
     pairs_table: Option<SortedTable>, // "từ trước<TAB>từ sau" → 8·log2(số lần)
     previous: Option<Previous>,
+    /// Từ mà tự đổi vừa đổi chế độ: đổi chế độ thì quên từ trước, riêng từ này còn giữ tới hết từ sau (Vikey D69).
+    repeat: Option<Previous>,
 }
 
 /// Từ ngay trước (cách đúng một dấu cách).
@@ -24,6 +26,7 @@ struct Previous {
     keys: Vec<char>,
     vietnamese: bool,     // gõ ở chế độ tiếng Việt
     shown: Option<String>, // chữ đang hiện nếu bộ gõ không đụng tới lúc kết thúc từ
+    switched: bool,        // tự đổi vừa đổi chế độ ở từ này (trả lại tiếng Anh, hoặc đổi sang tiếng Việt)
 }
 
 const PREFER: i32 = 10; // cách đọc kia phải phổ biến hơn ≥ 10 lần
@@ -36,6 +39,7 @@ const PAIR_MIN_COUNT: i64 = 3;
 const LOOK_BACK_LEAN: i32 = 10; // từ trước chỉ được sửa khi tiếng Anh phổ biến hơn ≥ 10 lần: "bên server", "cả server" giữ nguyên
 const PLAIN_MARGIN: i32 = 15; // "thí create": từ trước phải nghiêng tiếng Anh ~30 lần mới đủ làm từ sau sang tiếng Anh
 const CAPS_FLOOR: i32 = 15; // cả từ viết hoa chỉ đổi sang âm tiết phổ biến (IRS giữ nguyên, không thành Í)
+const REPEAT: i64 = 10; // từ gõ hai lần: văn bản thật lặp cách đọc tiếng Việt ≥ 10 lần nhiều hơn tiếng Anh (Vikey D69)
 
 impl AutoSwitch {
     /// `dir` chứa autoswitch-vi.bin, autoswitch-en.bin và autoswitch-pairs.bin (scripts/build-tables.py).
@@ -52,7 +56,7 @@ impl AutoSwitch {
         english_table: SortedTable,
         pairs_table: Option<SortedTable>,
     ) -> AutoSwitch {
-        AutoSwitch { vietnamese_table, english_table, pairs_table, previous: None }
+        AutoSwitch { vietnamese_table, english_table, pairs_table, previous: None, repeat: None }
     }
 
     fn vietnamese(&self, key: &str) -> Option<i32> {
@@ -73,8 +77,51 @@ impl AutoSwitch {
 
     /// Từ vừa kết thúc bằng một dấu cách: nhớ làm ngữ cảnh cho từ sau (`vietnamese`: gõ ở chế độ tiếng Việt;
     /// `shown`: chữ đang hiện nếu bộ gõ không sửa gì lúc kết thúc từ). Ranh giới khác (Enter, dấu câu, click): quên.
-    pub fn remember(&mut self, keys: Option<Vec<char>>, vietnamese: bool, shown: Option<String>) {
-        self.previous = keys.map(|keys| Previous { keys, vietnamese, shown });
+    /// `switched`: tự đổi vừa đổi chế độ ở từ này.
+    pub fn remember(&mut self, keys: Option<Vec<char>>, vietnamese: bool, shown: Option<String>, switched: bool) {
+        self.previous = keys.map(|keys| Previous { keys, vietnamese, shown, switched });
+        self.repeat = None;
+    }
+
+    /// Ngay trước khi tự đổi đổi chế độ (đổi chế độ thì quên từ trước): giữ lại từ vừa đổi cho từ sau.
+    pub fn take_switched(&mut self) -> Option<Vec<char>> {
+        self.previous.as_ref().filter(|p| p.switched).map(|p| p.keys.clone())
+    }
+
+    /// Sau khi đổi chế độ: `keys` là từ vừa đổi, `vietnamese` là chế độ nó được gõ.
+    pub fn keep_switched(&mut self, keys: Option<Vec<char>>, vietnamese: bool) {
+        self.repeat = keys.map(|keys| Previous { keys, vietnamese, shown: None, switched: true });
+    }
+
+    /// Có cùng các chữ cái (không kể hoa thường: "His his").
+    fn same(p: &Previous, keys: &[char]) -> bool {
+        letters_of(keys).is_some_and(|raw| letters_of(&p.keys).is_some_and(|r| r == raw))
+    }
+
+    /// Đang gõ tiếng Anh, `keys` đúng là từ mà tự đổi vừa trả lại tiếng Anh, gõ lần nữa ("his his"): tiếng Việt cả hai
+    /// từ khi văn bản thật lặp cách đọc tiếng Việt nhiều hơn hẳn ("hí hí" 117 lần, "his his" 10; "yes yes" giữ). Vikey D69.
+    pub fn repeats_previous(&self, keys: &[char]) -> bool {
+        let Some(p) = self.repeat.as_ref().filter(|p| Self::same(p, keys)) else { return false };
+        if !p.vietnamese || self.pairs_table.is_none() {
+            return false;
+        }
+        let Some(raw) = letters_of(keys) else { return false };
+        let Some(vn) = self.surface(&raw, true) else { return false };
+        let cv = self.pair_count(&format!("{vn}\t{vn}"));
+        let ce = self.pair_count(&format!("{raw}\t{raw}"));
+        cv + ce >= PAIR_MIN_COUNT && cv >= REPEAT * ce
+    }
+
+    /// Đang gõ tiếng Việt, cùng các chữ cái với từ ngay trước mà từ đó vẫn là tiếng Việt, hoặc tự đổi vừa đổi nó sang
+    /// tiếng Việt: đọc giống từ đó ("hí hí hí"). Vikey D69.
+    fn repeats_vietnamese(&self, keys: &[char]) -> bool {
+        let stayed = self.previous.as_ref().is_some_and(|p| {
+            p.vietnamese
+                && !p.switched
+                && Self::same(p, keys)
+                && p.shown.as_ref().is_some_and(|s| s.chars().ne(p.keys.iter().copied()) && self.word_score(s).is_some())
+        });
+        stayed || self.repeat.as_ref().is_some_and(|p| !p.vietnamese && Self::same(p, keys))
     }
 
     /// Từ trước đang hiện chữ Việt mà đọc tiếng Anh phổ biến hơn hẳn ("thí" = this): (điểm Anh, điểm Việt).
@@ -182,13 +229,18 @@ impl AutoSwitch {
         (v * PAIR_WEIGHT).round() as i32
     }
 
+    /// Các phím của từ mà tự đổi vừa trả lại tiếng Anh.
+    pub fn repeat_keys(&self) -> Option<&[char]> {
+        self.repeat.as_ref().map(|p| p.keys.as_slice())
+    }
+
     fn previous_ref(&self) -> Option<(&[char], bool)> {
         self.previous.as_ref().map(|p| (p.keys.as_slice(), p.vietnamese))
     }
 
     /// Đang gõ tiếng Việt, từ `keys` hiện thành `shown`: true = trả lại các phím đã gõ và sang tiếng Anh.
     pub fn prefers_english(&self, keys: &[char], shown: &str) -> bool {
-        if keys.len() < 2 {
+        if keys.len() < 2 || self.repeats_vietnamese(keys) {
             return false;
         }
         let Some(raw) = letters_of(keys) else { return false };
@@ -326,7 +378,7 @@ impl AutoSwitch {
                 return None;
             }
         }
-        if let Some(en) = en {
+        if let Some(en) = en.filter(|_| !self.repeats_previous(keys)) {
             // cặp từ: "cho con bus" → bú; từ trước gõ ở chế độ tiếng Anh nên đọc như chữ đã gõ
             let vote = self.pair_vote(self.previous.as_ref().map(|p| (p.keys.as_slice(), false)), &raw);
             if vn - en + vote < PREFER {

@@ -15,6 +15,10 @@ public final class AutoSwitch {
     /// Từ ngay trước (cách đúng một dấu cách): phím đã gõ, có gõ ở chế độ tiếng Việt không,
     /// và chữ đang hiện nếu bộ gõ không đụng tới lúc kết thúc từ.
     private var previous: (keys: [Character], vietnamese: Bool, shown: String?)?
+    /// Tự đổi vừa đổi chế độ ở từ trước (trả lại tiếng Anh, hoặc đổi sang tiếng Việt).
+    private var previousSwitched = false
+    /// Từ mà tự đổi vừa đổi chế độ: đổi chế độ thì quên từ trước, riêng từ này còn giữ tới hết từ sau (Vikey D69).
+    private var repeatWord: (keys: [Character], vietnamese: Bool)?
 
     static let prefer = 10           // cách đọc kia phải phổ biến hơn ≥ 10 lần
     static let vietnameseFloor = 10  // từ Việt dùng ≥ ~10 lần/triệu từ thì không bao giờ bỏ
@@ -25,6 +29,7 @@ public final class AutoSwitch {
     static let lookBackLean = 10     // từ trước chỉ được sửa khi tiếng Anh phổ biến hơn ≥ 10 lần: "bên server", "cả server" giữ nguyên
     static let plainMargin = 15      // "thí create": từ trước phải nghiêng tiếng Anh ~30 lần mới đủ làm từ sau sang tiếng Anh
     static let capsFloor = 15        // cả từ viết hoa chỉ đổi sang âm tiết phổ biến (IRS giữ nguyên, không thành Í)
+    static let repeatLean = 10       // từ gõ hai lần: văn bản thật lặp cách đọc tiếng Việt ≥ 10 lần nhiều hơn tiếng Anh (Vikey D69)
 
     /// `directory` chứa autoswitch-vi.bin, autoswitch-en.bin và autoswitch-pairs.bin (scripts/build-tables.py).
     public init(directory: URL) throws {
@@ -45,8 +50,46 @@ public final class AutoSwitch {
 
     /// Từ vừa kết thúc bằng một dấu cách: nhớ làm ngữ cảnh cho từ sau (`vietnamese`: gõ ở chế độ tiếng Việt;
     /// `shown`: chữ đang hiện nếu bộ gõ không sửa gì lúc kết thúc từ). Ranh giới khác (Enter, dấu câu, click): quên.
-    public func remember(_ keys: [Character]?, vietnamese: Bool = false, shown: String? = nil) {
+    /// `switched`: tự đổi vừa đổi chế độ ở từ này.
+    public func remember(_ keys: [Character]?, vietnamese: Bool = false, shown: String? = nil, switched: Bool = false) {
         previous = keys.map { ($0, vietnamese, shown) }
+        previousSwitched = switched
+        repeatWord = nil
+    }
+
+    /// Ngay trước khi tự đổi đổi chế độ (đổi chế độ thì quên từ trước): giữ lại từ vừa đổi cho từ sau.
+    public func takeSwitched() -> [Character]? { previousSwitched ? previous?.keys : nil }
+
+    /// Sau khi đổi chế độ: `keys` là từ vừa đổi, `vietnamese` là chế độ nó được gõ.
+    public func keepSwitched(_ keys: [Character]?, vietnamese: Bool) { repeatWord = keys.map { ($0, vietnamese) } }
+
+    /// Từ mà tự đổi vừa trả lại tiếng Anh: số phím đã gõ và cách đọc tiếng Việt của nó.
+    public func repeatedWord(modern: Bool) -> (typed: Int, text: String)? {
+        repeatWord.map { ($0.keys.count, TelexEngine.render($0.keys, modern: modern)) }
+    }
+
+    /// Có cùng các chữ cái (không kể hoa thường: "His his").
+    private static func same(_ a: [Character], _ b: [Character]) -> Bool {
+        guard let x = letters(a), let y = letters(b) else { return false }
+        return x == y
+    }
+
+    /// Đang gõ tiếng Anh, `keys` đúng là từ mà tự đổi vừa trả lại tiếng Anh, gõ lần nữa ("his his"): tiếng Việt cả hai
+    /// từ khi văn bản thật lặp cách đọc tiếng Việt nhiều hơn hẳn ("hí hí" 117 lần, "his his" 10; "yes yes" giữ). Vikey D69.
+    public func repeatsPrevious(keys: [Character]) -> Bool {
+        guard let p = repeatWord, p.vietnamese, Self.same(p.keys, keys), pairsTable != nil,
+              let raw = Self.letters(keys), let vn = surface(raw, vietnamese: true) else { return false }
+        let cv = pairCount(vn + "\t" + vn), ce = pairCount(raw + "\t" + raw)
+        return cv + ce >= Self.pairMinCount && cv >= Self.repeatLean * ce
+    }
+
+    /// Đang gõ tiếng Việt, cùng các chữ cái với từ ngay trước mà từ đó vẫn là tiếng Việt, hoặc tự đổi vừa đổi nó sang
+    /// tiếng Việt: đọc giống từ đó ("hí hí hí"). Vikey D69.
+    private func repeatsVietnamese(keys: [Character]) -> Bool {
+        if let p = previous, p.vietnamese, !previousSwitched, Self.same(p.keys, keys),
+           let shown = p.shown, shown != String(p.keys), wordScore(shown) != nil { return true }
+        if let r = repeatWord, !r.vietnamese, Self.same(r.keys, keys) { return true }
+        return false
     }
 
     /// Từ trước đang hiện chữ Việt mà đọc tiếng Anh phổ biến hơn hẳn ("thí" = this): (điểm Anh, điểm Việt).
@@ -121,7 +164,7 @@ public final class AutoSwitch {
 
     /// Đang gõ tiếng Việt, từ `keys` hiện thành `shown`: true = trả lại các phím đã gõ và sang tiếng Anh.
     public func prefersEnglish(keys: [Character], shown: String) -> Bool {
-        guard keys.count >= 2, let raw = Self.letters(keys) else { return false }
+        guard keys.count >= 2, !repeatsVietnamese(keys: keys), let raw = Self.letters(keys) else { return false }
         let en = english(raw)
         if !shown.unicodeScalars.contains(where: { !$0.isASCII }) {
             // Telex đã nuốt một phím ("less" → "les", "currentState" → "curentState"): trả lại từ tiếng Anh, viết tắt
@@ -204,7 +247,7 @@ public final class AutoSwitch {
             let afterCaps = previous.map { allCaps($0.keys) } ?? false
             guard allCaps(keys), en == nil, vn >= Self.capsFloor, (keys.count >= 4 && Self.telexMarked(raw)) || afterCaps else { return nil }
         }
-        if let en {
+        if let en, !repeatsPrevious(keys: keys) {
             // cặp từ: "cho con bus" → bú; từ trước gõ ở chế độ tiếng Anh nên đọc như chữ đã gõ
             let vote = pairVote(previous: previous.map { ($0.keys, false, nil) }, raw)
             guard vn - en + vote >= Self.prefer else { return nil }

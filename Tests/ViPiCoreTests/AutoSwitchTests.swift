@@ -52,7 +52,11 @@ final class AutoSwitchTests: XCTestCase {
                 }
             } else {
                 if atWordStart, let v = auto.vietnamese(for: english, modern: true) {
-                    apply(TextEdit(backspaces: english.count, insert: v))
+                    if auto.repeatsPrevious(keys: english), let b = auto.repeatedWord(modern: true) {
+                        apply(TextEdit(backspaces: b.typed + 1 + english.count, insert: b.text + " " + v))
+                    } else {
+                        apply(TextEdit(backspaces: english.count, insert: v))
+                    }
                     vi = true
                 } else if atWordStart, let e = auto.english(for: english) {
                     apply(TextEdit(backspaces: english.count, insert: e))
@@ -60,8 +64,12 @@ final class AutoSwitchTests: XCTestCase {
                 english = []
             }
             // như InputController: nhớ từ vừa gõ; đổi chế độ thì bắt đầu lại từ đầu (quên từ trước)
-            auto.remember(ch == " " && !word.isEmpty ? word : nil, vietnamese: wasVi, shown: kept)
-            if vi != wasVi { auto.remember(nil) }
+            auto.remember(ch == " " && !word.isEmpty ? word : nil, vietnamese: wasVi, shown: kept, switched: vi != wasVi)
+            if vi != wasVi {
+                let switched = auto.takeSwitched()
+                auto.remember(nil)
+                auto.keepSwitched(switched, vietnamese: wasVi)
+            }
             atWordStart = ch == " " || ch == "(" || ch == "\""
             text.append(ch)
         }
@@ -140,6 +148,21 @@ final class AutoSwitchTests: XCTestCase {
             ("phis ", "phí ", true),
             ("ddc ", "đc ", true),
         ], vietnamese: true)
+    }
+
+    /// Vikey D69: văn bản thật lặp "hí" nhiều hơn hẳn "his", nên gõ hai lần thì cả hai từ là tiếng Việt.
+    func testWordTypedTwice() {
+        check([
+            ("his his ", "hí hí ", true),
+            ("his his his ", "hí hí hí ", true),
+            ("hes hes ", "hé hé ", true),
+            ("His his ", "Hí hí ", true),
+            ("em his his nhes ", "em hí hí nhé ", true),
+            ("his name ", "his name ", false),
+            ("yes yes ", "yes yes ", false),
+            ("test test ", "test test ", false),
+        ], vietnamese: true)
+        check([("his his ", "his his ", false)], vietnamese: false)
     }
 
     func testEnglishMode() {

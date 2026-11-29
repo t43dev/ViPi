@@ -241,14 +241,15 @@ final class InputController {
                     edit = restored
                     if auto?.isForeign(keys: word, shown: shown) == true { switchTo = .english }
                 }
-                autoSwitch?.remember(ascii == 0x20 && !word.isEmpty ? word : nil, vietnamese: true, shown: edit == nil ? shown : nil)
+                autoSwitch?.remember(ascii == 0x20 && !word.isEmpty ? word : nil, vietnamese: true, shown: edit == nil ? shown : nil,
+                                     switched: switchTo != nil)
                 if let edit {
                     // gõ nhanh thì phím chữ cuối có thể còn đang giữ: mượn mã của chính phím Space (app chưa thấy nó)
                     KeySender.send(edit, wholeWord: true, keyCode: ascii == 0x20 ? CGKeyCode(kVK_Space) : self.keyCode, proxy: proxy)
                     KeySender.repost(event, proxy: proxy)
                     telex.reset()
                     if let switchTo {
-                        onAutoSwitch?(switchTo)
+                        autoSwitched(to: switchTo)
                         if ascii != 0x0D, undoable { undo = (false, edit.insert, edit.insert.count + 1, shown, word, .vietnamese) }
                     }
                     return true
@@ -289,12 +290,15 @@ final class InputController {
         atWordStart = isSpace || ascii == 0x28 || ascii == 0x22   // ( "
         var text = isSpace && started ? englishMacros?.expansion(for: word) : nil
         var switchTo: InputMode?
+        var before: (typed: Int, text: String)?
         // tự đổi: chữ Telex gõ ở chế độ tiếng Anh ("treen") → chữ tiếng Việt, sang tiếng Việt
         // từ vừa được trả lại bằng Backspace thì giữ như đã gõ
         let undone = undoneKeys == Array(word)
         undoneKeys = nil
         if text == nil, started, !undone, let auto = activeAutoSwitch(typed),
            let vietnamese = auto.vietnamese(for: Array(word), modern: telex.modernToneStyle) {
+            // từ vừa được trả lại tiếng Anh, gõ lần nữa ("his his"): đổi cả từ trước ("hí hí", Vikey D69)
+            if auto.repeatsPrevious(keys: Array(word)) { before = auto.repeatedWord(modern: telex.modernToneStyle) }
             text = vietnamese
             switchTo = .vietnamese
         }
@@ -303,16 +307,25 @@ final class InputController {
            isSpace || (0x21...0x7E).contains(ascii) && !Character(UnicodeScalar(ascii)).isLetter {
             text = auto.english(for: Array(word))
         }
-        autoSwitch?.remember(ascii == 0x20 && !word.isEmpty ? Array(word) : nil, vietnamese: false)
+        autoSwitch?.remember(ascii == 0x20 && !word.isEmpty ? Array(word) : nil, vietnamese: false, switched: switchTo != nil)
         guard let text else { return false }
-        KeySender.send(TextEdit(backspaces: word.count, insert: text), wholeWord: true,
-                       keyCode: ascii == 0x20 ? CGKeyCode(kVK_Space) : self.keyCode, proxy: proxy)
+        let edit = before.map { TextEdit(backspaces: $0.typed + 1 + word.count, insert: $0.text + " " + text) }
+            ?? TextEdit(backspaces: word.count, insert: text)
+        KeySender.send(edit, wholeWord: true, keyCode: ascii == 0x20 ? CGKeyCode(kVK_Space) : self.keyCode, proxy: proxy)
         KeySender.repost(event, proxy: proxy)
         if let switchTo {
-            onAutoSwitch?(switchTo)
-            if ascii != 0x0D { undo = (false, text, text.count + 1, word, Array(word), .english) }
+            autoSwitched(to: switchTo)
+            // sửa hai từ thì Backspace không hoàn tác (D20)
+            if ascii != 0x0D, before == nil { undo = (false, text, text.count + 1, word, Array(word), .english) }
         }
         return true
+    }
+
+    /// Tự đổi đổi chế độ: đổi chế độ thì quên từ trước, riêng từ vừa đổi được giữ cho từ sau (Vikey D69).
+    private func autoSwitched(to m: InputMode) {
+        let switched = autoSwitch?.takeSwitched(), fromVietnamese = mode == .vietnamese
+        onAutoSwitch?(m)
+        autoSwitch?.keepSwitched(switched, vietnamese: fromVietnamese)
     }
 
     /// Dấu cách sau chữ vừa tự sửa đã bị xoá và người dùng gõ tiếp chữ cái: chữ đó lại là từ đang gõ, để thêm

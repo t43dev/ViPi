@@ -190,6 +190,27 @@ fn auto_switch_from_vietnamese() {
 }
 
 #[test]
+fn word_typed_twice() {
+    // Vikey D69: văn bản thật lặp "hí" nhiều hơn hẳn "his", nên gõ hai lần thì cả hai từ là tiếng Việt
+    check_auto(
+        &[
+            ("his his ", "hí hí ", true),
+            ("his his his ", "hí hí hí ", true),
+            ("hes hes ", "hé hé ", true),
+            ("His his ", "Hí hí ", true),
+            ("em his his nhes ", "em hí hí nhé ", true),
+            ("his name ", "his name ", false),
+            ("yes yes ", "yes yes ", false),
+            ("test test ", "test test ", false),
+            ("his his ⌫,", "hí hí,", true),
+            ("his his ⌫⌫⌫⌫⌫⌫his ", "his ", false),
+        ],
+        Mode::Vietnamese,
+    );
+    check_auto(&[("his his ", "his his ", false)], Mode::English);
+}
+
+#[test]
 fn auto_switch_after_digits_and_symbols() {
     // số và dấu khác dấu cách cũng kết thúc từ: từ tiếng Anh Telex gõ sai được trả lại như khi gõ dấu cách
     check_auto(
