@@ -27,3 +27,4 @@ gh release view "$TAG" -R t43dev/ViPi >/dev/null 2>&1 || gh release create "$TAG
   --title "ViPi for Android $VERSION (beta)" --notes-file "${NOTES:-/dev/null}"
 gh release upload "$TAG" "build/ViPi-android-$VERSION.apk" -R t43dev/ViPi --clobber
 echo "uploaded to release $TAG"
+/opt/t43net/site/dl/publish.sh "$PWD/build/ViPi-android-$VERSION.apk" | tail -3
