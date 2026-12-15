@@ -9,7 +9,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.traditional, store: Prefs.shared) private var traditional = false
     @AppStorage(Prefs.learn, store: Prefs.shared) private var learn = true
     @AppStorage(Prefs.fullWidth, store: Prefs.shared) private var fullWidth = true
-    @AppStorage(Prefs.theme, store: Prefs.shared) private var theme = "system"
     @AppStorage(Prefs.keyPopup, store: Prefs.shared) private var keyPopup = true
     @AppStorage(Prefs.suggestions, store: Prefs.shared) private var suggestions = true
     @AppStorage(Prefs.autoCorrect, store: Prefs.shared) private var autoCorrect = true
@@ -102,11 +101,6 @@ struct SettingsView: View {
             }
 
             Section("Appearance") {
-                Picker("Theme", selection: $theme) {
-                    Text("System").tag("system")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
-                }
                 option("Show key popup", "Show a larger letter above the key you press.", $keyPopup)
             }
 

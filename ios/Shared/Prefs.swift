@@ -24,8 +24,6 @@ enum Prefs {
     /// Tự sửa lỗi chạm lệch phím lúc kết thúc từ tiếng Anh, và vùng chạm phím theo câu đang gõ
     static let autoCorrect = "autoCorrect"
     static let fuzzy = "fuzzy"
-    /// "system" | "light" | "dark"
-    static let theme = "theme"
     /// iPad: "split" | "wide"
     static let largeLayout = "largeLayout"
     /// App bấm "Clear learned words": thời điểm yêu cầu; bàn phím xoá ở lần mở sau rồi ghi nhớ đã xử lý.
@@ -34,7 +32,7 @@ enum Prefs {
     private static let defaults: [String: Any] = [
         modernTone: false, spellCheck: true, restore: true, traditional: false, learn: true, fullWidth: true,
         haptics: true, autoCap: true, doubleSpace: true, keyPopup: true, vietnameseBar: true, suggestions: true, autoCorrect: true,
-        theme: "system", largeLayout: "wide",
+        largeLayout: "wide",
     ]
 
     static func bool(_ key: String) -> Bool {

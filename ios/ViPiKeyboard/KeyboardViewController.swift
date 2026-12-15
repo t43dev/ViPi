@@ -185,13 +185,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
             || type == .URL || type == .webSearch
         suggestsHere = !passthrough && proxy.autocorrectionType != .no && proxy.spellCheckingType != .no
             && ![.URL, .emailAddress, .webSearch].contains(type)
-        let appearance: UIUserInterfaceStyle
-        switch Prefs.string(Prefs.theme) {
-        case "light": appearance = .light
-        case "dark": appearance = .dark
-        default: appearance = proxy.keyboardAppearance == .dark ? .dark : .unspecified
-        }
-        keyboard.overrideUserInterfaceStyle = appearance
+        keyboard.overrideUserInterfaceStyle = proxy.keyboardAppearance == .dark ? .dark : .unspecified
         refreshUI()
         updateShift()
     }
