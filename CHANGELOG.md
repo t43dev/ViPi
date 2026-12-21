@@ -4,7 +4,9 @@ What changed in each ViPi release. Download the latest from [Releases](../../rel
 
 ## Unreleased
 
-Android 0.4.0.
+## 0.5.9 · 2026-12-22
+
+macOS 0.5.9, iPhone and iPad 0.1.3, Android 0.4.0.
 
 ### Changed
 - **Android: word suggestions, slip correction and keys that follow the sentence,** as on iPhone and iPad (from Vikey; Vietnamese · English typing). The logic is the shared Rust core's, checked against the iPhone keyboard's.
@@ -18,9 +20,6 @@ Android 0.4.0.
 
 ### Fixed
 - **Mac: the pointer no longer stutters while ViPi runs.** On a Mac short of memory the pointer could freeze and then jump: every click waited for ViPi before reaching the app. Clicks now pass straight through; ViPi still sees each one, so a click still ends the word being typed (from Vikey, D76).
-- **iPhone and iPad: the keyboard no longer stays on the 123 page after a number field.** Moving from a number field to a text field without closing the keyboard brings the letters back.
-- **iPhone and iPad: Chinese candidates no longer pile on top of each other.** On a device, typing Pinyin past the first syllable (`nih`, `nihao`) drew all candidates in one black smudge at the start of the bar; candidates of two or more characters also kept the width of a single one.
-- **iPhone and iPad: Chinese candidates of two or more characters stay on one line.** Now and then, typing Pinyin, a candidate like `你好` was squeezed to the width of one character and drawn as `你` above `好`, cut off by the bar. It happened when the candidates changed from one key to the next and a button was reused for a longer word.
 - **iPhone and iPad: the keys no longer turn pale in light apps.** Since iOS 26 the system draws the keyboard's background to match the app, so with Theme set to Dark the keyboard drew its dark keys, white at 30%, on a light background: pale grey keys with white letters, hard to read. The Theme setting is gone; the keyboard now follows the app, light or dark, like Apple's.
 - **iPhone and iPad: dark keys stay readable on any background.** They are now solid grey, the same shade Apple's dark keys show on the dark keyboard, instead of white at 30%: if iOS ever draws a light background behind a dark keyboard, the white letters still stand out.
 
@@ -30,6 +29,9 @@ macOS 0.5.8 and iPhone and iPad 0.1.2. Android and HarmonyOS get this fix with t
 
 ### Fixed
 - **A word typed twice stays Vietnamese** (all platforms, Vietnamese · English typing; from Vikey). `his his` gave `his his` and switched to English, though the laugh `hí hí` was meant: `hí` is rare in the word lists and `his` very common. Real text doubles `hí` ten times more often than `his`, so the second `his` now turns both words into `hí hí`, and a third stays `hí`. The same for `hé hé`, `kên kên`, `tóp tóp`, `rè rè`. `his` alone, `yes yes` and `test test` stay English. Typing each of the 8,000 most common English words twice, 6 change; single words are unchanged. Backspace cannot undo this two-word fix (like the other two-word fixes).
+- **iPhone and iPad: the keyboard no longer stays on the 123 page after a number field.** Moving from a number field to a text field without closing the keyboard brings the letters back.
+- **iPhone and iPad: Chinese candidates no longer pile on top of each other.** On a device, typing Pinyin past the first syllable (`nih`, `nihao`) drew all candidates in one black smudge at the start of the bar; candidates of two or more characters also kept the width of a single one.
+- **iPhone and iPad: Chinese candidates of two or more characters stay on one line.** Now and then, typing Pinyin, a candidate like `你好` was squeezed to the width of one character and drawn as `你` above `好`, cut off by the bar. It happened when the candidates changed from one key to the next and a button was reused for a longer word.
 
 ## 0.5.7 · 2026-11-19
 

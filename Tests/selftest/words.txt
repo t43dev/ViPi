@@ -38,4 +38,4 @@ tessting posstgres 	testing postgres
 viet nam que huong toi 	viet nam que huong toi 
 ddaay laf dongf cuoois cungf 	đây là dòng cuối cùng 
 ok xong 	ok xong 
-tie@s	ties
+tie@en	tieen
