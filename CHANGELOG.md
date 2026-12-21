@@ -21,6 +21,7 @@ Android 0.4.0.
 - **iPhone and iPad: Chinese candidates no longer pile on top of each other.** On a device, typing Pinyin past the first syllable (`nih`, `nihao`) drew all candidates in one black smudge at the start of the bar; candidates of two or more characters also kept the width of a single one.
 - **iPhone and iPad: Chinese candidates of two or more characters stay on one line.** Now and then, typing Pinyin, a candidate like `你好` was squeezed to the width of one character and drawn as `你` above `好`, cut off by the bar. It happened when the candidates changed from one key to the next and a button was reused for a longer word.
 - **iPhone and iPad: the keys no longer turn pale in light apps.** Since iOS 26 the system draws the keyboard's background to match the app, so with Theme set to Dark the keyboard drew its dark keys, white at 30%, on a light background: pale grey keys with white letters, hard to read. The Theme setting is gone; the keyboard now follows the app, light or dark, like Apple's.
+- **iPhone and iPad: dark keys stay readable on any background.** They are now solid grey, the same shade Apple's dark keys show on the dark keyboard, instead of white at 30%: if iOS ever draws a light background behind a dark keyboard, the white letters still stand out.
 
 ## 0.5.8 · 2026-11-29
 

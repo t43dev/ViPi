@@ -406,9 +406,9 @@ final class KeyboardView: UIView {
             : UIColor(red: 0xA8 / 255, green: 0x22 / 255, blue: 0x1C / 255, alpha: 1)
         return dark
             // như bàn phím Apple iOS 26: phím chức năng cùng màu phím chữ
-            ? Palette(key: UIColor(white: 1, alpha: 0.30), fn: UIColor(white: 1, alpha: 0.30), text: .white,
+            ? Palette(key: UIColor(white: 0.443, alpha: 1), fn: UIColor(white: 0.443, alpha: 1), text: .white,
                       hint: UIColor(white: 1, alpha: 0.55), accent: red, onAccent: .white,
-                      keyPressed: UIColor(white: 1, alpha: 0.14), fnPressed: UIColor(white: 1, alpha: 0.14))
+                      keyPressed: UIColor(white: 0.314, alpha: 1), fnPressed: UIColor(white: 0.314, alpha: 1))
             : Palette(key: UIColor(white: 1, alpha: 0.96), fn: UIColor(white: 1, alpha: 0.96), text: .black,
                       hint: UIColor(white: 0, alpha: 0.45), accent: red, onAccent: .white,
                       keyPressed: UIColor(white: 1, alpha: 0.42), fnPressed: UIColor(white: 1, alpha: 0.42))
