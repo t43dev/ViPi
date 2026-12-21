@@ -58,6 +58,7 @@ final class InputController {
     private let pageSize = 9
 
     private var tap: CFMachPort?
+    private var clickTap: CFMachPort?
     private var proxy: CGEventTapProxy?
     private var chordArmed = false
     private var keyCode: CGKeyCode = 0   // phím đang xử lý; phím giả mang lại mã này
@@ -68,18 +69,43 @@ final class InputController {
 
     func start() -> Bool {
         if tap != nil { return true }
-        var types: [CGEventType] = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let clicks = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        let clickCallback: CGEventTapCallBack = { _, type, event, refcon in
+            Unmanaged<InputController>.fromOpaque(refcon!).takeUnretainedValue().clicked(type)
+            return Unmanaged.passUnretained(event)
+        }
+        var clickSource: CFRunLoopSource?
+        if let clickTap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+            eventsOfInterest: clicks, callback: clickCallback, userInfo: me
+        ) {
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, clickTap, 0)
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, Self.clickMode)
+            CGEvent.tapEnable(tap: clickTap, enable: true)
+            self.clickTap = clickTap
+            clickSource = source
+        }
+        var types: [CGEventType] = [.keyDown, .flagsChanged]
         if DebugLog.enabled { types.append(.keyUp) }
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        let mask = types.reduce(clickTap == nil ? clicks : 0) { $0 | (CGEventMask(1) << $1.rawValue) }
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
             let me = Unmanaged<InputController>.fromOpaque(refcon!).takeUnretainedValue()
             return me.handle(proxy: proxy, type: type, event: event)
         }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-            eventsOfInterest: mask, callback: callback,
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { return false }
+            eventsOfInterest: mask, callback: callback, userInfo: me
+        ) else {
+            if let clickTap, let clickSource {
+                CFRunLoopSourceInvalidate(clickSource)
+                CGEvent.tapEnable(tap: clickTap, enable: false)
+                CFMachPortInvalidate(clickTap)
+            }
+            clickTap = nil
+            return false
+        }
         self.tap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -87,7 +113,22 @@ final class InputController {
         return true
     }
 
+    private static let clickMode = CFRunLoopMode("dev.t43.vipi.clicks" as CFString)
+
+    private func clicked(_ type: CGEventType) {
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if let clickTap { CGEvent.tapEnable(tap: clickTap, enable: true) }
+        default:
+            chordArmed = false
+            cancelComposition()
+        }
+    }
+
     private func handle(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if clickTap != nil, type == .keyDown || type == .keyUp || type == .flagsChanged {
+            while CFRunLoopRunInMode(Self.clickMode, 0, true) == .handledSource {}
+        }
         let result = route(proxy: proxy, type: type, event: event)
         if DebugLog.enabled, type == .keyDown || type == .keyUp || type == .flagsChanged {
             DebugLog.event(type, event, swallowed: result == nil, telex: telex)
@@ -103,6 +144,7 @@ final class InputController {
             chordArmed = false
             cancelComposition()
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if let clickTap { CGEvent.tapEnable(tap: clickTap, enable: true) }
             return pass
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             chordArmed = false

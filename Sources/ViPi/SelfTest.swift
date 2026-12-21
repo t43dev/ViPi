@@ -151,10 +151,16 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         finish()
     }
 
+    private static let click = CGKeyCode(0xFFFF)
+
     /// Gõ dãy phím với nhịp `gap`, mỗi phím giữ `hold` (hold > gap → các phím đè nhau như gõ nhanh thật).
     private func type(_ keys: [Character]) {
         var timeline: [(t: Double, code: CGKeyCode, down: Bool, shift: Bool, char: Character)] = []
         for (i, k) in keys.enumerated() {
+            if k == "@" {
+                timeline.append((Double(i) * gap, Self.click, true, false, k))
+                continue
+            }
             let shifted = Self.shiftedKeyCodes[k]
             guard let code = shifted ?? Self.keyCodes[Character(k.lowercased())] else { continue }
             let t = Double(i) * gap
@@ -167,6 +173,16 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         for ev in timeline {
             let wait = ev.t - Date().timeIntervalSince(t0)
             if wait > 0 { usleep(useconds_t(wait * 1_000_000)) }
+            if ev.code == Self.click {
+                let at = onMain { () -> CGPoint in
+                    let f = window.frame
+                    return CGPoint(x: f.minX + 40, y: (NSScreen.screens.first?.frame.height ?? 0) - f.minY - 20)
+                }
+                for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                    CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+                }
+                continue
+            }
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: ev.code, keyDown: ev.down) else { continue }
             e.flags = ev.shift ? .maskShift : []
             // chữ của phím tính theo trạng thái Shift lúc tạo sự kiện, không theo cờ vừa đặt: ghi đúng chữ như bàn phím thật
