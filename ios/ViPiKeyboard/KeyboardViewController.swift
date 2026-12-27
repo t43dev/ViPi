@@ -4,9 +4,23 @@ import UIKit
 final class Engine {
     static let shared = Engine()
     let composer: ViPiComposer?
+    let suggest: ViPiSuggest?
+    private let warmQueue = DispatchQueue(label: "vipi.suggest.warm", qos: .utility)
 
     private init() {
-        composer = try? ViPiComposer(resourceDir: Bundle.main.resourcePath ?? "")
+        let resources = Bundle.main.resourcePath ?? ""
+        composer = try? ViPiComposer(resourceDir: resources)
+        suggest = composer.map { ViPiSuggest(dataDir: resources, composer: $0) }
+    }
+
+    /// `ready` chạy ở luồng chính mỗi khi một thứ tiếng đọc xong.
+    func warmSuggest(vietnameseFirst: Bool, ready: @escaping () -> Void) {
+        guard let suggest else { return }
+        warmQueue.async {
+            for vietnamese in [vietnameseFirst, !vietnameseFirst] where suggest.warmOne(vietnamese: vietnamese) {
+                DispatchQueue.main.async(execute: ready)
+            }
+        }
     }
 
     /// Từ đã học: trong vùng riêng của bàn phím (không cần Full Access).
@@ -57,9 +71,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private var lastOwnEdit: TimeInterval = 0
     private let haptic = UIImpactFeedbackGenerator(style: .light)
 
-    // gợi ý từ, tự sửa lỗi gõ, vùng chạm theo câu (Suggest/Suggester.swift)
-    private let suggester = Suggester()
-    private var suggestions: [Suggestion] = []
+    // gợi ý từ, tự sửa lỗi gõ, vùng chạm theo câu
+    private var suggest: ViPiSuggest? { Engine.shared.suggest }
+    private var suggestOn = true
+    private var autoCorrectOn = true
+    private var suggestions: [SuggestCell] = []
     private var suggestionsDirty = false
     /// Ô nhập này có nhận gợi ý và tự sửa không (như bàn phím hệ thống: không ở ô địa chỉ, email, số, ô tắt tự sửa).
     private var suggestsHere = false
@@ -90,6 +106,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         super.viewWillAppear(animated)
         keyboard.setNeedsDisplay()   // vùng ảnh đã bỏ lúc ẩn (viewDidDisappear)
         applyPrefs()
+        suggest?.setKeys(keys: keyboard.touchKeys)
         startInput()
     }
 
@@ -103,16 +120,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         super.viewDidAppear(animated)
         // mô hình gợi ý (65 MB, đọc bằng mmap) chỉ được nạp sau khi bàn phím đã hiện, ở hàng đợi nền (Vikey D64):
         // đọc lúc mở làm bàn phím lên chậm, iOS có lúc bỏ cuộc và hiện bàn phím của nó. Chưa sẵn thì thanh để trống.
-        guard suggester.suggestionsOn || suggester.autoCorrectOn else { return }
-        SuggestLM.warmUp(vietnameseFirst: composer?.mode() == .vietnamese) { [weak self] in self?.scheduleSuggestions() }
+        guard suggestOn || autoCorrectOn else { return }
+        Engine.shared.warmSuggest(vietnameseFirst: composer?.mode() == .vietnamese) { [weak self] in self?.scheduleSuggestions() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         endComposition()
         keyboard.reset()
         fieldType = nil
-        SuggestLM.coolDown()
-        suggester.reset()
+        suggest?.coolDown()
+        suggest?.reset()
         suggestions = []
         super.viewWillDisappear(animated)
     }
@@ -153,7 +170,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         if shown.isEmpty ? composer?.isComposingChinese() == false : !before.hasSuffix(shown) {
             shown = ""
             composer?.cancel()
-            suggester.endWord()
+            suggest?.endWord()
             refreshUI()
         }
         updateShift()
@@ -193,9 +210,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private func applyPrefs() {
         keyboard.keyPopup = Prefs.bool(Prefs.keyPopup)
         vietnameseBar = Prefs.bool(Prefs.vietnameseBar)
-        suggester.suggestionsOn = vietnameseBar && Prefs.bool(Prefs.suggestions)
-        suggester.autoCorrectOn = Prefs.bool(Prefs.autoCorrect)
-        suggester.knows = { [weak self] in self?.composer?.knowsWord(letters: $0) ?? true }
+        suggestOn = vietnameseBar && Prefs.bool(Prefs.suggestions)
+        autoCorrectOn = Prefs.bool(Prefs.autoCorrect)
+        suggest?.setOptions(suggestions: suggestOn, autoCorrect: autoCorrectOn)
         keyboard.fullWidth = Prefs.bool(Prefs.fullWidth)
         keyboard.splitOnPad = Prefs.string(Prefs.largeLayout) != "wide"
         guard let c = composer else { return }
@@ -232,7 +249,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         endComposition()
         c.setMode(mode: mode)
         saveMode(mode)
-        suggester.endWord()
+        suggest?.endWord()
         refreshUI()
         updateShift()
         scheduleSuggestions()
@@ -278,8 +295,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         }
         // Backspace ngay sau một lần tự sửa lỗi gõ: trả lại từ đã gõ và giữ nó (trước cả lõi: lõi không biết lần sửa này)
         if case .backspace = key {
-            if let undo = suggester.undoCorrection(context: textDocumentProxy.documentContextBeforeInput ?? "") {
-                deleteBefore(undo.delete)
+            if let undo = suggest?.undoCorrection(context: textDocumentProxy.documentContextBeforeInput ?? "") {
+                deleteBefore(Int(undo.delete))
                 textDocumentProxy.insertText(undo.insert)
                 c.cancel()
                 refreshUI()
@@ -288,7 +305,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                 return
             }
         } else {
-            suggester.forgetCorrection()
+            suggest?.forgetCorrection()
         }
         let before = c.mode()
         // Enter mở địa chỉ / tìm kiếm gửi đúng chữ đang thấy (Vikey D62): chữ trên màn hình còn y như phím đã gõ thì
@@ -304,10 +321,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         // tiếng Anh, phím kết thúc từ: chữ sẽ thay cho từ gõ lệch phím, quyết định trên cả từ (thanh gợi ý tính sau
         // mỗi phím, gõ nhanh hơn thế thì tính ngay bây giờ)
         var correction: (typed: String, word: String, end: String)?
-        if before == .english, suggestsHere, let end = Self.breakText(key) {
+        if before == .english, suggestsHere, let suggest, let end = Self.breakText(key) {
             // tính lại nếu chữ trước con trỏ không còn là chữ bộ gợi ý đã thấy (gõ nhanh, con trỏ vừa dời)
-            if suggestionsDirty || !suggester.isCurrent(textDocumentProxy.documentContextBeforeInput ?? "") { updateSuggestions() }
-            if let word = suggester.correction() { correction = (suggester.shownWord, word, end) }
+            if suggestionsDirty || !suggest.isCurrent(context: textDocumentProxy.documentContextBeforeInput ?? "") { updateSuggestions() }
+            if let word = suggest.correction() { correction = (suggest.shownWord(), word, end) }
         }
         let wordLength = c.currentWord().count
         let hadWord = wordLength > 0
@@ -327,7 +344,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                     deleteBefore(fix.typed.count)
                     textDocumentProxy.insertText(fix.word)
                     deliver(key)
-                    suggester.didCorrect(typed: fix.typed, inserted: fix.word + fix.end)
+                    suggest?.didCorrect(typed: fix.typed, inserted: fix.word + fix.end)
                 } else {
                     applyEnglish(key, r)
                 }
@@ -352,9 +369,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     /// Báo cho bộ gợi ý phím vừa gõ: chữ cái (kèm chỗ chạm) vào từ đang gõ, Backspace bỏ chữ cuối, phím khác kết thúc từ.
     private func trackWord(_ key: KeyInput) {
         switch key {
-        case .text(let t) where t.count == 1 && t.first!.isASCII && t.first!.isLetter: suggester.letter(t.first!, at: keyboard.lastTap)
-        case .backspace: suggester.backspace()
-        default: suggester.endWord()
+        case .text(let t) where t.count == 1 && t.first!.isASCII && t.first!.isLetter:
+            suggest?.letter(letter: t, x: keyboard.lastTap.map { Float($0.x) } ?? .nan, y: keyboard.lastTap.map { Float($0.y) } ?? .nan)
+        case .backspace: suggest?.backspace()
+        default: suggest?.endWord()
         }
     }
 
@@ -374,31 +392,29 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     private func updateSuggestions() {
         suggestionsDirty = false
-        guard let c = composer, suggestsHere, c.mode() != .chinese, suggester.suggestionsOn || suggester.autoCorrectOn,
+        guard let c = composer, let suggest, suggestsHere, c.mode() != .chinese, suggestOn || autoCorrectOn,
               textDocumentProxy.selectedText == nil else {
             suggestions = []
-            suggester.endWord()
+            suggest?.endWord()
             return
         }
         let english = c.mode() == .english
-        suggestions = suggester.update(context: textDocumentProxy.documentContextBeforeInput ?? "", english: english,
-                                       telexKeys: english ? "" : c.currentKeys(), keys: keyboard.letterRects,
-                                       capitalize: keyboard.shift != .off)
+        suggestions = suggest.update(context: textDocumentProxy.documentContextBeforeInput ?? "", english: english,
+                                     telexKeys: english ? "" : c.currentKeys(), capitalize: keyboard.shift != .off)
     }
 
-    func keyboardTouchOdds() -> (odds: [Double], vietnamese: Bool)? {
-        suggestionsDirty || !suggestsHere ? nil : suggester.touchOdds()
-    }
+    func keyboardDidLayOut(_ keys: [TouchKeyRect]) { suggest?.setKeys(keys: keys) }
 
-    func keyboardWordEnds(before letter: String) -> Bool {
-        !suggestionsDirty && suggestsHere && suggester.wordEnds(before: letter)
+    func keyboardTouchPick(_ p: CGPoint, _ index: Int) -> Int {
+        guard let suggest, !suggestionsDirty, suggestsHere else { return index }
+        return Int(suggest.touchPick(x: Float(p.x), y: Float(p.y), defaultIndex: UInt32(index)))
     }
 
     /// Chạm một ô trên thanh gợi ý Việt · Anh.
     func keyboardPickWord(_ index: Int) {
-        guard let c = composer, index < suggestions.count else { return }
+        guard let c = composer, let suggest, index < suggestions.count else { return }
         // các ô đang hiện phải đúng với chữ trước con trỏ lúc này; không thì tính lại và bỏ lần chạm (ô đã đổi)
-        guard !suggestionsDirty, suggester.isCurrent(textDocumentProxy.documentContextBeforeInput ?? "") else {
+        guard !suggestionsDirty, suggest.isCurrent(context: textDocumentProxy.documentContextBeforeInput ?? "") else {
             updateSuggestions()
             refreshUI()
             return
@@ -406,19 +422,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         let cell = suggestions[index]
         keyboardWillPress()
         markOwnEdit()
-        suggester.forgetCorrection()
+        suggest.forgetCorrection()
         if cell.quoted {
             // giữ đúng từ đã gõ: một dấu cách, và không sửa nó
-            suggester.keepShown()
+            suggest.keepShown()
             keyboardDidType(.space)
             return
         }
         finishComposing()
-        if !cell.next { deleteBefore(suggester.shownWord.count) }
+        if !cell.next { deleteBefore(suggest.shownWord().count) }
         textDocumentProxy.insertText(cell.text + " ")
         lastSpaceAt = ProcessInfo.processInfo.systemUptime
         c.cancel()
-        suggester.endWord()
+        suggest.endWord()
         suggestions = []
         refreshUI()
         updateShift()
@@ -526,7 +542,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     /// Từ đang theo dõi không còn đúng nữa (con trỏ dời, ô bị xoá, đổi chế độ): bỏ các ô gợi ý, chữ định sửa và xác
     /// suất phím kế tiếp; lần tính sau đọc lại ô nhập.
     private func dropSuggestions() {
-        suggester.endWord()
+        suggest?.endWord()
         suggestions = []
     }
 

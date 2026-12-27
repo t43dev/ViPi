@@ -10,10 +10,9 @@ protocol KeyboardViewDelegate: AnyObject {
     func keyboardTypePunctuation(_ text: String)
     func keyboardPickWord(_ index: Int)
     func keyboardDismiss()
-    /// Xác suất của phím kế tiếp (a…z rồi "từ kết thúc") khi một từ đang gõ dở; nil: chọn phím theo chỗ chạm.
-    func keyboardTouchOdds() -> (odds: [Double], vietnamese: Bool)?
-    /// Từ đang gõ đã trọn và không từ nào gõ tiếp bằng `letter`: chạm vào khe phía trên phím cách là dấu cách.
-    func keyboardWordEnds(before letter: String) -> Bool
+    func keyboardDidLayOut(_ keys: [TouchKeyRect])
+    /// Phím mà một lần chạm trên bàn chữ của điện thoại gõ (`index`: phím ở chỗ chạm).
+    func keyboardTouchPick(_ p: CGPoint, _ index: Int) -> Int
 }
 
 /// Bàn phím vẽ tay bằng Core Graphics (như Canvas của bản Android): ít view, ít bộ nhớ, hợp giới hạn của keyboard extension.
@@ -391,6 +390,7 @@ final class KeyboardView: UIView {
         } else {
             nextKeyboardButton.isHidden = true
         }
+        delegate?.keyboardDidLayOut(touchKeys)
         setNeedsDisplay()
     }
 
@@ -522,22 +522,23 @@ final class KeyboardView: UIView {
     /// Chỗ ngón tay chạm của phím vừa gửi đi (để đọc lại các lần chạm của một từ khi tự sửa lỗi gõ).
     private(set) var lastTap: CGPoint?
 
-    /// Ô vẽ và chữ của các phím chữ trên trang đang hiện.
-    var letterRects: [KeyRect] {
+    /// Các phím chữ, cách, xoá, Shift của trang chữ, với ô vẽ, cho bộ gợi ý của lõi; rỗng ở trang khác.
+    var touchKeys: [TouchKeyRect] {
         guard layout == .letters else { return [] }
         let m = metrics(traitCollection)
-        return keys.compactMap { k in
-            guard k.kind == .char, k.label.count == 1, let a = k.label.unicodeScalars.first, (97...122).contains(a.value) else { return nil }
+        return keys.enumerated().compactMap { i, k in
+            guard let kind = touchKind(k) else { return nil }
             let r = k.frame.insetBy(dx: m.gapX / 2, dy: m.gapY / 2)
-            return KeyRect(x: Float(r.minX), y: Float(r.minY), w: Float(r.width), h: Float(r.height), letter: CChar(a.value))
+            return TouchKeyRect(index: UInt32(i), kind: kind, row: UInt32(k.row),
+                                x: Float(r.minX), y: Float(r.minY), width: Float(r.width), height: Float(r.height))
         }
     }
 
-    private func tapKind(_ k: Key) -> TapModel.Kind? {
+    private func touchKind(_ k: Key) -> TouchKind? {
         switch k.kind {
         case .char:
             guard k.label.count == 1, let a = k.label.unicodeScalars.first, (97...122).contains(a.value) else { return nil }
-            return .letter(Int(a.value) - 97)
+            return .letter(letter: k.label)
         case .space: return .space
         case .backspace: return .backspace
         case .shift: return .shift
@@ -546,23 +547,12 @@ final class KeyboardView: UIView {
     }
 
     /// Phím mà một lần chạm xuống gõ. Trên bàn chữ của điện thoại, khi một từ đang gõ dở: chạm gần ranh giới hai phím
-    /// thì theo chữ nào hay đi tiếp hơn (TapModel), và chạm vào khe phía trên phím cách sau một từ đã trọn là dấu cách.
+    /// thì theo chữ nào hay đi tiếp hơn, và chạm vào khe phía trên phím cách sau một từ đã trọn là dấu cách (lõi chọn).
     /// Các trường hợp khác (trang số, iPad, tiếng Trung, ô mật khẩu): phím ở chỗ chạm.
     private func pickKey(at p: CGPoint) -> Int? {
         guard let i = keyIndex(at: p) else { return nil }
-        guard layout == .letters, padSpec == nil, !isSplit, !chinese, !modeLocked, let kind = tapKind(keys[i]) else { return i }
-        let m = metrics(traitCollection)
-        let drawn = { (k: Key) in k.frame.insetBy(dx: m.gapX / 2, dy: m.gapY / 2) }
-        if let o = delegate?.keyboardTouchOdds() {
-            let candidates = keys.enumerated().compactMap { j, k in self.tapKind(k).map { (index: j, kind: $0, frame: drawn(k)) } }
-            if let j = TapModel.pick(p, keys: candidates, odds: o.odds, o.vietnamese ? TapModel.vietnamese : TapModel.english) { return j }
-        }
-        if case .letter = kind, let sp = keys.firstIndex(where: { $0.kind == .space }), keys[i].row + 1 == keys[sp].row,
-           p.y > drawn(keys[i]).maxY, p.x >= drawn(keys[sp]).minX, p.x <= drawn(keys[sp]).maxX,
-           delegate?.keyboardWordEnds(before: keys[i].label) == true {
-            return sp
-        }
-        return i
+        guard layout == .letters, padSpec == nil, !isSplit, !chinese, !modeLocked else { return i }
+        return delegate?.keyboardTouchPick(p, i) ?? i
     }
 
     private var touchStates: [ObjectIdentifier: TouchState] = [:]

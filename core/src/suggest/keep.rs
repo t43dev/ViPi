@@ -1,7 +1,7 @@
 //! Những từ tự sửa lỗi gõ không bao giờ đụng tới: viết tắt, tiếng lóng, tên thương hiệu người ta gõ thật (ntn, cta,
 //! xog…), theo phím đã gõ. `keep-words.txt` là KeepWords.inc của Vikey (github.com/tonyminibot/Vikey, GPL-3.0, D26);
 //! `keep-words-chat.txt` là phần ViPi thêm (viết tắt và tiếng lóng tiếng Việt không dấu: afk, inb, nhma, mlem…).
-//! Mỗi dòng một từ, sắp theo byte: tìm nhị phân ngay trên file ánh xạ vào bộ nhớ (như KeepWords.swift).
+//! Mỗi dòng một từ, sắp theo byte: tìm nhị phân ngay trên file ánh xạ vào bộ nhớ.
 
 use std::path::Path;
 

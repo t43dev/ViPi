@@ -2,9 +2,9 @@
 //! số đếm, vốn chỉ thấy hai từ trước. Trọng số float32 đọc thẳng trong file ánh xạ vào bộ nhớ. Trạng thái giữ giữa
 //! các lần gọi: thêm một từ tốn một bước LSTM và một lượt qua lớp ra.
 //!
-//! Chuyển từ Vikey (github.com/tonyminibot/Vikey, GPL-3.0), commit 5f2bfb0, iOS/Keyboard/SuggestNN.swift (bản ViPi:
-//! ios/ViPiKeyboard/Suggest/SuggestNN.swift). Bản Swift nhân ma trận bằng vDSP; ở đây là vòng f32 thường (8 tổng
-//! song song để trình dịch dùng SIMD); các xác suất lệch bản Swift tới ~1e-4 tương đối (core/tests/suggest.rs).
+//! Chuyển từ Vikey (github.com/tonyminibot/Vikey, GPL-3.0), commit 5f2bfb0, iOS/Keyboard/SuggestNN.swift. Nhân ma trận
+//! bằng vDSP trên máy Apple như bản đó, ở nơi khác là vòng f32 thường (8 tổng song song để trình dịch dùng SIMD); các
+//! xác suất của hai cách lệch nhau tới ~1e-4 tương đối (core/tests/suggest.rs).
 
 use std::path::Path;
 
@@ -103,6 +103,7 @@ impl NnData {
 }
 
 /// Tích vô hướng, 8 tổng song song.
+#[cfg(not(target_vendor = "apple"))]
 #[inline]
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let n = a.len().min(b.len());
@@ -122,7 +123,26 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     s
 }
 
+#[cfg(target_vendor = "apple")]
+#[link(name = "Accelerate", kind = "framework")]
+unsafe extern "C" {
+    fn vDSP_mmul(a: *const f32, ia: isize, b: *const f32, ib: isize, c: *mut f32, ic: isize, m: usize, n: usize, p: usize);
+}
+
 /// y = W·x (+ b), W theo hàng (rows × cols).
+#[cfg(target_vendor = "apple")]
+fn affine(w: &[f32], cols: usize, x: &[f32], b: Option<&[f32]>, y: &mut [f32]) {
+    let rows = y.len();
+    assert!(w.len() >= rows * cols && x.len() >= cols);
+    // SAFETY: vDSP_mmul reads rows * cols floats of w and cols of x and writes rows of y, all checked above
+    unsafe { vDSP_mmul(w.as_ptr(), 1, x.as_ptr(), 1, y.as_mut_ptr(), 1, rows, 1, cols) };
+    if let Some(b) = b {
+        y.iter_mut().zip(b).for_each(|(y, b)| *y += b);
+    }
+}
+
+/// y = W·x (+ b), W theo hàng (rows × cols).
+#[cfg(not(target_vendor = "apple"))]
 fn affine(w: &[f32], cols: usize, x: &[f32], b: Option<&[f32]>, y: &mut [f32]) {
     for (r, out) in y.iter_mut().enumerate() {
         let v = dot(&w[r * cols..(r + 1) * cols], x);

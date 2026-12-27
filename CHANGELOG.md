@@ -6,9 +6,11 @@ What changed in each ViPi release. Download the latest from [Releases](../../rel
 
 ### Changed
 - **Mac: the same typing engine as iPhone, iPad and Android.** The Mac app now runs the shared Rust core instead of its own Swift copy, so a typing fix reaches every platform at once. Typing is meant to feel exactly the same.
+- **iPhone and iPad: word suggestions and slip correction come from the shared Rust core too,** the same code as on Android. The words offered are the same as before.
 
 ### Fixed
 - **Mac: Enter on the numeric keypad ends a word like Return,** so text shortcuts and the Vietnamese/English switch work with it.
+- **Mac: the Settings window looks right again.** 0.5.9 was built without its macOS SDK version, so macOS drew it the old way: the title lay over the tabs.
 
 ## 0.5.9 · 2026-12-22
 

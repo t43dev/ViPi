@@ -2,9 +2,8 @@
 //! chạm của một từ. Katz back-off trên bộ ba, cặp và từ đơn đếm từ FineWeb và Reddit (tiếng Anh) hay văn bản tiếng
 //! Việt (âm tiết), file VKLM0002 ánh xạ vào bộ nhớ: mở ra không đọc gì, mỗi lần tra chỉ chạm vài trang.
 //!
-//! Chuyển từ Vikey (github.com/tonyminibot/Vikey, GPL-3.0), commit 5f2bfb0, iOS/Keyboard/SuggestLM.swift (bản ViPi:
-//! ios/ViPiKeyboard/Suggest/SuggestLM.swift). Giữ đúng phép tính và thứ tự của bản Swift, kể cả chỗ dùng Float
-//! (tổng cộng dồn, `extra`, khoảng cách chạm), để ra cùng số (core/tests/suggest.rs so với đáp án Swift).
+//! Chuyển từ Vikey (github.com/tonyminibot/Vikey, GPL-3.0), commit 5f2bfb0, iOS/Keyboard/SuggestLM.swift. Giữ đúng phép
+//! tính và thứ tự của bản Swift đó, kể cả chỗ dùng Float (tổng cộng dồn, `extra`, khoảng cách chạm), để ra cùng số.
 //!
 //! `LmData` là phần chỉ đọc, dùng chung giữa các luồng; `SuggestLm` là một người dùng nó, với các bộ nhớ đệm
 //! của riêng mình (ngữ cảnh vừa đọc, trạng thái của mạng), nên mọi hàm của nó lấy `&mut self`.

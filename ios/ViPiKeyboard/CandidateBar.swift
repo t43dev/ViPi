@@ -10,7 +10,7 @@ final class CandidateBar: UIView {
         /// tiếng Trung khi chưa gõ gì: dấu câu (như bàn phím Trung của Apple)
         case punctuation([String])
         /// gõ Việt · Anh: từ đã gõ (trong ngoặc kép), chữ dấu cách sẽ đưa vào, cách hoàn thành từ, hoặc từ tiếp theo
-        case suggestions([Suggestion])
+        case suggestions([SuggestCell])
     }
 
     var onPick: ((Int) -> Void)?

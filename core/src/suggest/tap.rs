@@ -1,6 +1,5 @@
 //! Phím nào được gõ khi một từ đang gõ dở, theo Vikey (github.com/tonyminibot/Vikey, GPL-3.0, D65 và D66,
-//! iOS/Keyboard/TapModel.swift; bản ViPi: ios/ViPiKeyboard/Suggest/TapModel.swift; các hệ số do Vikey đo: tiếng Anh
-//! khớp trên bàn phím của Apple, tiếng Việt trên bộ gõ thử của chính họ). Mỗi phím gần chỗ chạm được chấm điểm: chạm
+//! iOS/Keyboard/TapModel.swift; các hệ số do Vikey đo: tiếng Anh khớp trên bàn phím của Apple, tiếng Việt trên bộ gõ thử của chính họ). Mỗi phím gần chỗ chạm được chấm điểm: chạm
 //! gần tâm phím tới đâu (Gauss quanh phím) cộng với phím đó có hay là phím kế tiếp không (`next_letters` /
 //! `next_keys`; với phím cách là khả năng từ kết thúc). Chạm vào phần giữa của một phím thì luôn là phím đó.
 
@@ -140,7 +139,7 @@ mod tests {
 
     #[test]
     fn score_matches_the_formula() {
-        // một phím chữ và phím cách rộng: điểm của từng phím theo đúng công thức của TapModel.swift
+        // một phím chữ và phím cách rộng: điểm của từng phím theo đúng công thức của `pick`
         let keys = [
             letter(0, 13, 0.0),
             TouchKey { index: 1, kind: TapKind::Space, row: 1, x: -60.0, y: 50.0, w: 150.0, h: 40.0 },

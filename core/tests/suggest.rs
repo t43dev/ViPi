@@ -1,19 +1,19 @@
-//! Gợi ý từ: so với đáp án của bộ gợi ý Swift (scripts/make-suggest-golden.sh, ios/Tools/suggest-golden/main.swift),
-//! và các hành vi của bàn phím iOS đã kiểm tra trên máy ảo. Cần 4 file mô hình (scripts/suggest-models.sh) ở
+//! Gợi ý từ: so với đáp án mẫu (tests/golden/suggest.txt.gz, ban đầu xuất từ bộ gợi ý Swift cũ của bàn phím iOS), và các
+//! hành vi của bàn phím iOS đã kiểm tra trên máy ảo. Cần 4 file mô hình (scripts/suggest-models.sh) ở
 //! VIPI_SUGGEST_MODELS hoặc build/suggest; không có thì các bài này in một dòng rồi bỏ qua.
 //!
-//! So khớp: chữ, id, chỉ số phím và mọi quyết định (ô gợi ý, chữ sửa) phải y hệt; số thực lệch tương đối tới 1e-4.
-//! Chỉ các số qua mạng (SuggestNN: comp, next, prob, độ hợp câu của taps) lệch đáng kể, lớn nhất ~9e-5 (2026-11-18);
-//! bản Rust cộng các tích bằng f64 cũng lệch y như thế, nên không phải do thứ tự cộng bên Rust. Số đếm, xác suất chữ /
-//! phím kế tiếp và khoảng cách chạm lệch ở bit cuối (~1e-16) hoặc không lệch. Bài in lệch lớn nhất theo từng loại dòng.
+//! So khớp: chữ, id, chỉ số phím và mọi quyết định (ô gợi ý, chữ sửa) phải y hệt; số thực lệch tương đối tới 1e-4: các
+//! số qua mạng (SuggestNN: comp, next, prob, độ hợp câu của taps) lệch theo cách nhân ma trận (vDSP trên máy Apple,
+//! vòng f32 ở nơi khác), lớn nhất ~9e-5. Bài in lệch lớn nhất theo từng loại dòng.
+//! Đổi luật có chủ ý: VIPI_GOLDEN_WRITE=1 cargo test --release --test suggest ghi lại các dòng đã đổi.
 
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use vipi_core::suggest::{tap, telex_spellings, Models, Suggester, TapKind, TouchKey};
+use vipi_core::suggest::{tap, telex_spellings, KeyRect, Models, Suggester, TapKind, TouchKey};
 
 fn models_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("VIPI_SUGGEST_MODELS")
@@ -59,10 +59,19 @@ fn unescape(s: &str) -> String {
     out
 }
 
+fn escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
+}
+
+fn golden_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/suggest.txt.gz")
+}
+
 fn golden() -> Vec<(Vec<String>, Vec<String>)> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/suggest.txt.gz");
     let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(&path).expect("golden file")).read_to_string(&mut text).unwrap();
+    flate2::read::GzDecoder::new(std::fs::File::open(golden_path()).expect("golden file"))
+        .read_to_string(&mut text)
+        .unwrap();
     text.lines()
         .map(|l| {
             let f: Vec<String> = l.split('\t').map(unescape).collect();
@@ -121,177 +130,166 @@ enum Kind {
     Tie,
 }
 
-fn floats(want: &[String], got: &[f64]) -> Result<Kind, String> {
+fn number(s: &str) -> Result<f64, String> {
+    s.parse().map_err(|_| format!("bad number {s}"))
+}
+
+fn compare(op: &str, want: &[String], got: &[String]) -> Result<Kind, String> {
+    if want == got {
+        return Ok(Kind::Exact);
+    }
+    let err = || format!("want {want:?}, got {got:?}");
     if want.len() != got.len() {
-        return Err(format!("want {want:?}, got {got:?}"));
-    }
-    let mut k = Kind::Exact;
-    for (w, g) in want.iter().zip(got) {
-        let w: f64 = w.parse().map_err(|_| format!("bad number {w}"))?;
-        if w != *g {
-            if !close(w, *g) {
-                return Err(format!("want {want:?}, got {got:?}"));
-            }
-            k = Kind::Tolerance;
-        }
-    }
-    Ok(k)
-}
-
-fn opt_floats(want: &[String], got: Option<Vec<f64>>) -> Result<Kind, String> {
-    match got {
-        None if want == ["-"] => Ok(Kind::Exact),
-        Some(g) if want != ["-"] => floats(want, &g),
-        g => Err(format!("want {want:?}, got {g:?}")),
-    }
-}
-
-/// Danh sách (từ, điểm): cùng từ theo cùng thứ tự, điểm trong mức; hai từ đổi chỗ (hay từ cuối khác) chỉ khi điểm của
-/// hai bên bằng nhau trong mức.
-fn scored(want: &[String], got: &[(String, f64)]) -> Result<Kind, String> {
-    let w: Vec<(String, f64)> = want.chunks(2).map(|c| (c[0].clone(), c[1].parse().unwrap())).collect();
-    let err = || format!("want {w:?}, got {got:?}");
-    if w.len() != got.len() {
         return Err(err());
     }
-    let mut k = Kind::Exact;
-    for ((ww, wp), (gw, gp)) in w.iter().zip(got) {
-        if !close(*wp, *gp) {
-            return Err(err());
+    let mut kind = Kind::Exact;
+    let mut note = |k: Kind| {
+        if k > kind {
+            kind = k;
         }
-        if ww != gw {
-            k = Kind::Tie;
-        } else if wp != gp && k == Kind::Exact {
-            k = Kind::Tolerance;
+    };
+    let near = |w: &str, g: &str| Ok::<bool, String>(close(number(w)?, number(g)?));
+    match op {
+        "prob" | "letters" | "keys" => {
+            for (w, g) in want.iter().zip(got) {
+                if !near(w, g)? {
+                    return Err(err());
+                }
+                note(Kind::Tolerance);
+            }
         }
+        "next" | "comp" => {
+            for (w, g) in want.chunks(2).zip(got.chunks(2)) {
+                if !near(&w[1], &g[1])? {
+                    return Err(err());
+                }
+                note(if w[0] == g[0] { Kind::Tolerance } else { Kind::Tie });
+            }
+        }
+        "taps" => {
+            for (w, g) in want.chunks(4).zip(got.chunks(4)) {
+                let (wc, wl, gc, gl) = (number(&w[2])?, number(&w[3])?, number(&g[2])?, number(&g[3])?);
+                WORST.with(|m| {
+                    let mut m = m.borrow_mut();
+                    let d = m.entry("taps log-likelihood (absolute)".into()).or_insert(0.0);
+                    *d = d.max((wl - gl).abs());
+                });
+                if !close(wc, gc) || (wl - gl).abs() > 1e-4 {
+                    return Err(err());
+                }
+                if w[..2] == g[..2] {
+                    note(Kind::Tolerance);
+                } else if close(wc + wl, gc + gl) {
+                    note(Kind::Tie);
+                } else {
+                    return Err(err());
+                }
+            }
+        }
+        "s.update" => {
+            let odds = want.iter().rposition(|x| x == "|").unwrap() + 2;
+            if want[..odds.min(want.len())] != got[..odds.min(got.len())] {
+                return Err(err());
+            }
+            for (w, g) in want.iter().zip(got).skip(odds) {
+                if !near(w, g)? {
+                    return Err(err());
+                }
+            }
+            note(Kind::Tolerance);
+        }
+        _ => return Err(err()),
     }
-    Ok(k)
+    Ok(kind)
 }
 
-#[test]
-fn suggest_matches_swift() {
-    let Some(dir) = models_dir() else { return };
-    let mut s = suggester(dir);
-    let mut keys: Vec<TouchKey> = vec![];
-    let mut odds: Vec<f64> = vec![];
-    let mut t = Tally::default();
-    let lang = |l: &str| l == "vi";
-    for (f, want) in golden() {
-        let what = f.join(" | ");
-        OP.with(|o| *o.borrow_mut() = f[0].clone());
-        let a: Vec<&str> = f.iter().map(String::as_str).collect();
-        let r: Result<Kind, String> = match a[0] {
+fn flag(b: bool) -> Vec<String> {
+    vec![if b { "1" } else { "0" }.to_string()]
+}
+
+fn or_dash(x: Option<impl ToString>) -> String {
+    x.map_or("-".into(), |i| i.to_string())
+}
+
+fn numbers(x: Option<&[f64]>) -> Vec<String> {
+    x.map_or(vec!["-".into()], |o| o.iter().map(f64::to_string).collect())
+}
+
+fn scored(words: Vec<String>, p: Vec<f64>) -> Vec<String> {
+    words.into_iter().zip(p).flat_map(|(w, p)| [w, p.to_string()]).collect()
+}
+
+struct Replay {
+    s: Suggester,
+    keys: Vec<TouchKey>,
+    /// xác suất của dòng letters/keys ngay trước (số trong file): "pick" chỉ so mô hình chạm
+    odds: Vec<f64>,
+}
+
+impl Replay {
+    fn run(&mut self, a: &[&str]) -> Vec<String> {
+        let s = &mut self.s;
+        let vi = a.get(1) == Some(&"vi");
+        let n = |i: usize| a[i].parse::<f64>().unwrap();
+        match a[0] {
             "key" => {
-                let n = |i: usize| a[i].parse::<f64>().unwrap();
                 let kind = match a[2] {
                     "shift" => TapKind::Shift,
                     "back" => TapKind::Backspace,
                     "space" => TapKind::Space,
                     l => TapKind::Letter(l.as_bytes()[0] - b'a'),
                 };
-                keys.push(TouchKey {
-                    index: n(1) as usize,
-                    kind,
-                    row: n(3) as i32,
-                    x: n(4),
-                    y: n(5),
-                    w: n(6),
-                    h: n(7),
-                });
-                s.set_keys(keys.clone());
-                continue;
+                let (x, y, w, h) = (n(4), n(5), n(6), n(7));
+                self.keys.push(TouchKey { index: n(1) as usize, kind, row: n(3) as i32, x, y, w, h });
+                s.set_keys(self.keys.clone());
+                vec![]
             }
-            "telex" => {
-                let got: Vec<String> = telex_spellings(a[1])
-                    .into_iter()
-                    .map(|(k, tone, share)| {
-                        let tone = if tone == 0 { "-".to_string() } else { (tone as char).to_string() };
-                        format!("{}/{}/{:?}", String::from_utf8(k).unwrap(), tone, share)
-                    })
-                    .collect();
-                if got == want {
-                    Ok(Kind::Exact)
-                } else {
-                    Err(format!("want {want:?}, got {got:?}"))
-                }
-            }
-            op @ ("id" | "starts" | "count" | "form" | "ctx") => {
-                let lm = s.lm(lang(a[1])).unwrap();
-                let got = match op {
-                    "id" => vec![lm.id(a[2]).map_or("-".into(), |i| i.to_string())],
-                    "starts" => vec![if lm.starts_word(a[2]) { "1" } else { "0" }.to_string()],
-                    "count" => vec![lm.count(a[2]).to_string()],
-                    "form" => vec![lm.form(a[2].parse().unwrap())],
-                    _ => {
-                        let c = lm.context(a[2]);
-                        let o = |x: Option<usize>| x.map_or("-".into(), |i| i.to_string());
-                        vec![o(c.before), o(c.last), o(c.tri)]
-                    }
-                };
-                if got == want {
-                    Ok(Kind::Exact)
-                } else {
-                    Err(format!("want {want:?}, got {got:?}"))
-                }
+            "telex" => telex_spellings(a[1])
+                .into_iter()
+                .map(|(k, tone, share)| {
+                    let tone = if tone == 0 { "-".to_string() } else { (tone as char).to_string() };
+                    format!("{}/{}/{:?}", String::from_utf8(k).unwrap(), tone, share)
+                })
+                .collect(),
+            "id" => vec![or_dash(s.lm(vi).unwrap().id(a[2]))],
+            "starts" => flag(s.lm(vi).unwrap().starts_word(a[2])),
+            "count" => vec![s.lm(vi).unwrap().count(a[2]).to_string()],
+            "form" => vec![s.lm(vi).unwrap().form(a[2].parse().unwrap())],
+            "ctx" => {
+                let c = s.lm(vi).unwrap().context(a[2]);
+                vec![or_dash(c.before), or_dash(c.last), or_dash(c.tri)]
             }
             "next" => {
-                let lm = s.lm(lang(a[1])).unwrap();
+                let lm = s.lm(vi).unwrap();
                 let words = lm.next_words(a[2], a[3].parse().unwrap());
                 let p = lm.probabilities(&words, a[2]);
-                scored(&want, &words.into_iter().zip(p).collect::<Vec<_>>())
+                scored(words, p)
             }
             "comp" => {
-                let lm = s.lm(lang(a[1])).unwrap();
+                let lm = s.lm(vi).unwrap();
                 let words = lm.completions(a[2], a[3], a[4].parse().unwrap());
                 let p = lm.probabilities(&words, a[3]);
-                scored(&want, &words.into_iter().zip(p).collect::<Vec<_>>())
+                scored(words, p)
             }
-            "prob" => floats(&want, &s.lm(lang(a[1])).unwrap().probabilities(&a[3..], a[2])),
-            "pf" => {
-                let got = s.lm(lang(a[1])).unwrap().prefers_finishing(a[2], a[3], a[4]);
-                if want[0] == if got { "1" } else { "0" } {
-                    Ok(Kind::Exact)
-                } else {
-                    Err(format!("want {want:?}, got {got}"))
-                }
-            }
-            "letters" => {
-                if want != ["-"] {
-                    odds = want.iter().map(|x| x.parse().unwrap()).collect();
-                }
-                let got = s.lm(lang(a[1])).unwrap().next_letters(a[2], a[3]);
-                opt_floats(&want, got)
-            }
-            "keys" => {
-                if want != ["-"] {
-                    odds = want.iter().map(|x| x.parse().unwrap()).collect();
-                }
-                let got = s.lm(lang(a[1])).unwrap().next_keys(a[2], a[3], a[4].parse().unwrap());
-                opt_floats(&want, got)
-            }
+            "prob" => numbers(Some(&s.lm(vi).unwrap().probabilities(&a[3..], a[2]))),
+            "pf" => flag(s.lm(vi).unwrap().prefers_finishing(a[2], a[3], a[4])),
+            "letters" => numbers(s.lm(vi).unwrap().next_letters(a[2], a[3]).as_deref()),
+            "keys" => numbers(s.lm(vi).unwrap().next_keys(a[2], a[3], n(4)).as_deref()),
             "pick" => {
-                // xác suất của dòng letters/keys ngay trước (số của Swift): chỉ so mô hình chạm
-                let m = if lang(a[1]) { tap::VIETNAMESE } else { tap::ENGLISH };
-                let got = tap::pick(a[2].parse().unwrap(), a[3].parse().unwrap(), &keys, &odds, &m);
-                let got = got.map_or("-".into(), |i| i.to_string());
-                if want == [got.clone()] {
-                    Ok(Kind::Exact)
-                } else {
-                    Err(format!("want {want:?}, got {got}"))
-                }
+                let m = if vi { tap::VIETNAMESE } else { tap::ENGLISH };
+                vec![or_dash(tap::pick(n(2), n(3), &self.keys, &self.odds, &m))]
             }
             "taps" => {
                 let taps: Vec<(f32, f32)> = a[3]
                     .split(';')
-                    .map(|p| {
-                        let (x, y) = p.split_once(',').unwrap();
-                        (x.parse().unwrap(), y.parse().unwrap())
-                    })
+                    .map(|p| p.split_once(',').unwrap())
+                    .map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap()))
                     .collect();
-                let rects = keys
+                let rects: Vec<KeyRect> = self
+                    .keys
                     .iter()
                     .filter_map(|k| match k.kind {
-                        TapKind::Letter(l) => Some(vipi_core::suggest::KeyRect {
+                        TapKind::Letter(l) => Some(KeyRect {
                             x: k.x as f32,
                             y: k.y as f32,
                             w: k.w as f32,
@@ -300,129 +298,95 @@ fn suggest_matches_swift() {
                         }),
                         _ => None,
                     })
-                    .collect::<Vec<_>>();
-                let got = s.lm(lang(a[1])).unwrap().read_taps(&taps, &rects, a[2]);
-                let w: Vec<(String, usize, f64, f64)> = want
-                    .chunks(4)
-                    .map(|c| (c[0].clone(), c[1].parse().unwrap(), c[2].parse().unwrap(), c[3].parse().unwrap()))
                     .collect();
-                let err = || format!("want {w:?}, got {got:?}");
-                if w.len() != got.len() {
-                    Err(err())
-                } else {
-                    let mut k = Kind::Exact;
-                    let mut res = Ok(());
-                    for (x, g) in w.iter().zip(&got) {
-                        WORST.with(|m| {
-                            let mut m = m.borrow_mut();
-                            let d = m.entry("taps log-likelihood (absolute)".into()).or_insert(0.0);
-                            *d = d.max((x.3 - g.likelihood).abs());
-                        });
-                        if !close(x.2, g.closeness) || (x.3 - g.likelihood).abs() > 1e-4 {
-                            res = Err(err());
-                        } else if x.0 != g.word || x.1 != g.id {
-                            if !close(x.2 + x.3, g.score()) {
-                                res = Err(err());
-                            }
-                            k = Kind::Tie;
-                        } else if (x.2 != g.closeness || x.3 != g.likelihood) && k == Kind::Exact {
-                            k = Kind::Tolerance;
-                        }
-                    }
-                    res.map(|_| k)
-                }
+                s.lm(vi)
+                    .unwrap()
+                    .read_taps(&taps, &rects, a[2])
+                    .into_iter()
+                    .flat_map(|r| [r.word, r.id.to_string(), r.closeness.to_string(), r.likelihood.to_string()])
+                    .collect()
             }
             "s.forget" => {
                 s.forget_correction();
-                continue;
+                vec![]
             }
             "s.end" => {
                 s.end_word();
-                continue;
+                vec![]
             }
             "s.back" => {
                 s.backspace();
-                continue;
+                vec![]
             }
             "s.reset" => {
                 s.reset();
-                continue;
+                vec![]
             }
             "s.keep" => {
                 s.keep_shown();
-                continue;
+                vec![]
             }
             "s.letter" => {
-                let x: f64 = a[2].parse().unwrap();
-                let y: f64 = a[3].parse().unwrap();
-                s.letter(a[1].chars().next().unwrap(), x as f32, y as f32);
-                continue;
+                s.letter(a[1].chars().next().unwrap(), n(2) as f32, n(3) as f32);
+                vec![]
             }
             "s.did" => {
                 s.did_correct(a[1], a[2]);
-                continue;
+                vec![]
             }
             "s.opts" => {
                 s.suggestions_on = a[1] == "1";
                 s.auto_correct_on = a[2] == "1";
-                continue;
+                vec![]
             }
-            "s.correction" => {
-                let got = s.correction().map(str::to_string);
-                if got.as_deref() == Some(want[0].as_str()) {
-                    Ok(Kind::Exact)
-                } else {
-                    Err(format!("want {want:?}, got {got:?}"))
-                }
-            }
-            "s.undo" => {
-                let got = s.undo_correction(a[1]).map_or(vec!["-".to_string()], |(d, i)| vec![d.to_string(), i]);
-                if got == want {
-                    Ok(Kind::Exact)
-                } else {
-                    Err(format!("want {want:?}, got {got:?}"))
-                }
-            }
-            "s.ends" => {
-                let got = s.word_ends(a[1]);
-                if want[0] == if got { "1" } else { "0" } {
-                    Ok(Kind::Exact)
-                } else {
-                    Err(format!("want {want:?}, got {got}"))
-                }
-            }
+            "s.correction" => vec![or_dash(s.correction())],
+            "s.undo" => s.undo_correction(a[1]).map_or(vec!["-".to_string()], |(d, i)| vec![d.to_string(), i]),
+            "s.ends" => flag(s.word_ends(a[1])),
             "s.update" => {
                 let cells = s.update(a[1], a[2] == "1", a[3], a[4] == "1");
+                let mark = |on: bool, m: &'static str| if on { m } else { "" };
                 let mut got: Vec<String> = cells
                     .iter()
                     .map(|c| {
-                        let flags = format!(
-                            "{}{}{}",
-                            if c.quoted { "q" } else { "" },
-                            if c.highlighted { "h" } else { "" },
-                            if c.next { "n" } else { "" }
-                        );
-                        format!("{}/{flags}", c.text)
+                        format!("{}/{}{}{}", c.text, mark(c.quoted, "q"), mark(c.highlighted, "h"), mark(c.next, "n"))
                     })
                     .collect();
-                got.extend(["|".to_string(), s.correction().unwrap_or("-").to_string(), "|".to_string()]);
-                let bar = want.iter().rposition(|x| x == "|").unwrap();
-                if got != want[..=bar] {
-                    // ô "từ tiếp theo" hay "cách gõ tiếp" có thể đổi chỗ khi hai từ gần bằng điểm: xem kết quả từng
-                    // dòng next/comp; ở đây phải giống hệt
-                    Err(format!("want {:?}, got {got:?}", &want[..=bar]))
-                } else {
-                    let w = &want[bar + 1..];
-                    match s.touch_odds() {
-                        None if w == ["-"] => Ok(Kind::Exact),
-                        Some((o, v)) if w.len() == 28 && w[0] == if v { "vi" } else { "en" } => floats(&w[1..], o),
-                        o => Err(format!("odds: want {w:?}, got {o:?}")),
+                got.extend(["|".to_string(), or_dash(s.correction()), "|".to_string()]);
+                match s.touch_odds() {
+                    None => got.push("-".into()),
+                    Some((o, vi)) => {
+                        got.push(if vi { "vi" } else { "en" }.into());
+                        got.extend(numbers(Some(o)));
                     }
                 }
+                got
             }
             op => panic!("unknown golden op {op}"),
-        };
-        t.line(r, &what);
+        }
+    }
+}
+
+#[test]
+fn suggest_golden() {
+    let Some(dir) = models_dir() else { return };
+    let write = std::env::var_os("VIPI_GOLDEN_WRITE").is_some();
+    let mut r = Replay { s: suggester(dir), keys: vec![], odds: vec![] };
+    let mut t = Tally::default();
+    let mut out = String::new();
+    for (f, want) in golden() {
+        OP.with(|o| *o.borrow_mut() = f[0].clone());
+        if matches!(f[0].as_str(), "letters" | "keys") && want != ["-"] {
+            r.odds = want.iter().map(|x| x.parse().unwrap()).collect();
+        }
+        let got = r.run(&f.iter().map(String::as_str).collect::<Vec<_>>());
+        let result = compare(&f[0], &want, &got);
+        if write {
+            let results = if result.is_ok() { &want } else { &got };
+            let line: Vec<String> =
+                f.iter().map(|x| escape(x)).chain(["=".into()]).chain(results.iter().map(|x| escape(x))).collect();
+            out += &(line.join("\t") + "\n");
+        }
+        t.line(result, &f.join(" | "));
     }
     println!(
         "suggest: {} lines checked: {} exact, {} within 1e-4, {} near-ties reordered, {} mismatches",
@@ -439,7 +403,18 @@ fn suggest_matches_swift() {
     for b in t.bad.iter().take(20) {
         println!("  {b}");
     }
-    assert!(t.bad.is_empty(), "{} of {} lines differ from Swift", t.bad.len(), t.lines);
+    if write {
+        if !t.bad.is_empty() {
+            let mut gz = flate2::write::GzEncoder::new(
+                std::fs::File::create(golden_path()).unwrap(),
+                flate2::Compression::best(),
+            );
+            gz.write_all(out.as_bytes()).unwrap();
+            gz.finish().unwrap();
+        }
+        return;
+    }
+    assert!(t.bad.is_empty(), "{} of {} lines changed", t.bad.len(), t.lines);
 }
 
 // MARK: hành vi đã kiểm tra trên máy ảo iOS (bàn phím 402 pt)
@@ -702,4 +677,87 @@ fn timings() {
         }
         s.update("I want to rhonk", true, "", false);
     });
+}
+
+/// Mỗi chữ là một lần chạm lệch ngẫu nhiên quanh tâm phím (`VIPI_SLIP` pt, mặc định 8), chữ gõ ra là phím ở chỗ chạm. Đo tự
+/// sửa lỗi chạm: chữ chat gõ đúng mà bị đổi, và từ tiếng Anh gõ lệch được sửa đúng / sai.
+/// cargo test --release --test suggest slip_rates -- --ignored --nocapture
+/// Đo trên bản Swift cũ (2026-11-18, 8 pt): ngưỡng -9 đổi 0,16% chữ chat, sửa đúng 61/70; không ngưỡng (Vikey) 4,61% và
+/// 66/70; ngưỡng -7 0,04% và 41/70. Không lần nào sửa sai từ tiếng Anh.
+#[test]
+#[ignore]
+fn slip_rates() {
+    let Some(dir) = models_dir() else { return };
+    let composer = vipi_core::Composer::open(&resources()).unwrap();
+    let models = Models::open(dir, resources());
+    models.warm(false);
+    let mut s = Suggester::new(models, Box::new(move |w| composer.knows_word(w)));
+    let (keys, centre) = phone_keys();
+    s.set_keys(keys.clone());
+    let slip: f64 = std::env::var("VIPI_SLIP").ok().and_then(|x| x.parse().ok()).unwrap_or(8.0);
+    let mut seed = 42u64;
+    let mut unit = move || {
+        seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = (seed ^ (seed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut gauss = move || (-2.0 * unit().max(1e-12).ln()).sqrt() * (2.0 * std::f64::consts::PI * unit()).cos();
+    let letter_at = |x: f64, y: f64| {
+        let row = ((y - 588.0) / 54.0).floor().clamp(0.0, 2.0) as i32;
+        let near = |k: &&TouchKey| ((k.mid_x() - x).abs() * 100.0) as i64;
+        match keys
+            .iter()
+            .filter(|k| k.row == row && matches!(k.kind, TapKind::Letter(_)))
+            .min_by_key(near)
+            .unwrap()
+            .kind
+        {
+            TapKind::Letter(l) => (b'a' + l) as char,
+            _ => unreachable!(),
+        }
+    };
+    let mut type_scattered = |before: &str, word: &str| {
+        s.end_word();
+        let mut typed = String::new();
+        for c in word.chars() {
+            let (cx, cy) = centre(c);
+            let (x, y) = (cx + gauss() * slip, cy + gauss() * slip);
+            let c = letter_at(x, y);
+            s.letter(c, x as f32, y as f32);
+            typed.push(c);
+        }
+        s.update(&format!("{before}{typed}"), true, "", false);
+        (typed, s.correction().map(str::to_lowercase))
+    };
+    let plain = |w: &str| w.chars().all(|c| c.is_ascii_lowercase());
+    let (mut right, mut changed) = (0, vec![]);
+    for w in include_str!("data/chat.txt").lines().filter(|w| plain(w)) {
+        for before in ["ok ", "", "em "].iter().flat_map(|b| [b; 10]) {
+            let (typed, fix) = type_scattered(before, w);
+            right += (typed == w) as usize;
+            changed.extend(fix.filter(|_| typed == w).map(|f| format!("{w}→{f}")));
+        }
+    }
+    let percent = 100.0 * changed.len() as f64 / right as f64;
+    println!("chat: {right} typed right, {} changed ({percent:.2}%) {changed:?}", changed.len());
+    let (mut words, mut slipped, mut fixed, mut wrong) = (0, 0, 0, vec![]);
+    for sentence in (0..8).flat_map(|_| include_str!("data/sentences.txt").lines()) {
+        let mut before = String::new();
+        for w in sentence.split(' ') {
+            let low = w.to_lowercase();
+            if low.len() >= 3 && plain(&low) {
+                let (typed, fix) = type_scattered(&before, &low);
+                words += 1;
+                slipped += (typed != low) as usize;
+                match fix {
+                    Some(f) if f == low => fixed += 1,
+                    Some(f) => wrong.push(format!("{low}: {typed}→{f}")),
+                    None => {}
+                }
+            }
+            before += &format!("{w} ");
+        }
+    }
+    println!("English: {words} words, {slipped} mistyped, {fixed} fixed right, {} fixed wrong {wrong:?}", wrong.len());
 }

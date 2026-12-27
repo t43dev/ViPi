@@ -1,7 +1,6 @@
 //! Gợi ý từ, tự sửa lỗi chạm lệch phím và vùng chạm theo câu cho bàn phím Việt · Anh, theo Vikey
-//! (github.com/tonyminibot/Vikey, GPL-3.0: D26 phần thanh gợi ý, D63 đến D66). Chuyển từ
-//! ios/ViPiKeyboard/Suggest/Suggester.swift với đúng các điều kiện và ngưỡng của nó; bàn phím báo từng phím và hỏi lại
-//! kết quả, như KeyboardViewController.swift.
+//! (github.com/tonyminibot/Vikey, GPL-3.0: D26 phần thanh gợi ý, D63 đến D66). Bàn phím báo
+//! từng phím và hỏi lại kết quả, như KeyboardViewController.swift.
 //!
 //! Khác Vikey: ViPi không có bộ máy C++ của Vikey, nên
 //! - "từ đã biết" hỏi lõi (`Composer::knows_word`), danh sách giữ nguyên (`KeepWords`) và từ vựng của hai mô hình;

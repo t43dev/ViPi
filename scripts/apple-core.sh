@@ -35,7 +35,9 @@ cargo run -q --features bindgen --bin uniffi-bindgen -- generate --library "$LIB
 
 mkdir -p "$GEN/headers" "$GEN/mac" "$BINDINGS"
 cp "$GEN/ViPiCoreFFIFFI.h" "$GEN/headers/"
-cp "$GEN/ViPiCoreFFIFFI.modulemap" "$GEN/headers/module.modulemap"
+# nn.rs gọi vDSP: app nào import module này thì tự link Accelerate
+sed 's/^\( *\)export \*$/&\n\1link framework "Accelerate"/' "$GEN/ViPiCoreFFIFFI.modulemap" > "$GEN/headers/module.modulemap"
+grep -q Accelerate "$GEN/headers/module.modulemap"
 LIBS=("${TARGETS[@]/%//release/libvipi_core.a}")
 LIBS=("${LIBS[@]/#/target/}")
 if [ "$1" = mac ]; then
