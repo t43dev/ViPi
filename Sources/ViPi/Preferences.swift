@@ -1,6 +1,5 @@
 import AppKit
 import ServiceManagement
-import ViPiCore
 
 /// Phím đổi bộ gõ: chỉ phím bổ trợ (nhấn cùng lúc rồi nhả, vd ⌃⇧) hoặc phím bổ trợ + một phím (vd ⌃Space).
 struct SwitchShortcut: Codable, Equatable {
@@ -80,7 +79,7 @@ final class Preferences: ObservableObject {
     @Published var fullWidthPunctuation: Bool { didSet { save(fullWidthPunctuation, "fullWidthPunctuation") } }
     @Published var traditionalChinese: Bool { didSet { save(traditionalChinese, "traditionalChinese") } }  // đầu ra phồn thể
     @Published var learnWords: Bool { didSet { save(learnWords, "learnWords") } }                          // học từ đã chọn
-    @Published var fuzzyRules: Set<String> { didSet { saveJSON(fuzzyRules, "fuzzyRules") } }               // id FuzzyRule đang bật
+    @Published var fuzzyRules: Set<String> { didSet { saveJSON(fuzzyRules, "fuzzyRules") } }               // id âm mờ đang bật
     @Published var appearance: Appearance {
         didSet { defaults.set(appearance.rawValue, forKey: "appearance"); onChange?() }
     }
@@ -122,8 +121,6 @@ final class Preferences: ObservableObject {
         get { defaults.bool(forKey: "didFinishFirstRun") }
         set { defaults.set(newValue, forKey: "didFinishFirstRun") }
     }
-
-    var macroTable: MacroTable { MacroTable(macros.map { ($0.key.trimmingCharacters(in: .whitespaces), $0.text) }) }
 
     var launchAtLogin: Bool {
         get { SMAppService.mainApp.status == .enabled }

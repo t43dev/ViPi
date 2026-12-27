@@ -19,6 +19,7 @@ REV="$(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo +)"
 $SSH "VER=$VER REV=$REV KC_PW=$DEV_KEYCHAIN_PW bash -s" <<'REMOTE'
 set -euo pipefail
 cd ~/vipi-dev
+scripts/apple-core.sh mac 2>&1 | tail -3
 swift build -c release 2>&1 | grep -E "error|warning: |Compiling|Build complete" | grep -v "^\[" | tail -20
 BIN=$(swift build -c release --show-bin-path)
 APP=build/ViPi.app

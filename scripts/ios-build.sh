@@ -10,7 +10,7 @@ command -v xcodegen >/dev/null || brew install xcodegen >/dev/null
 
 stamp=ios/Core/ViPiCoreFFI.swift
 if [ "${1:-}" = "--core" ] || [ ! -f "$stamp" ] || [ -n "$(find core/src core/Cargo.toml -type f -newer "$stamp" -print -quit)" ]; then
-  scripts/ios-core.sh
+  scripts/apple-core.sh ios
 fi
 
 scripts/ios-suggest-models.sh

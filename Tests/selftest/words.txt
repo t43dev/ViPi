@@ -39,3 +39,6 @@ viet nam que huong toi 	viet nam que huong toi
 ddaay laf dongf cuoois cungf 	đây là dòng cuối cùng 
 ok xong 	ok xong 
 tie@en	tieen
+treen ⌫,	trên,
+server ⌫s	servers
+vieejt⌫n	viện

@@ -98,7 +98,7 @@ fn shortcuts_only_for_standalone_words() {
     assert_eq!(type_all(&mut c, "Vn ok "), "Việt Nam ok ");
 }
 
-/// Ca thử lấy từ Tools/autoswitch/rules/rules.tsv của Vikey (GPL-3.0), như AutoSwitchTests.swift.
+/// Ca thử lấy từ Tools/autoswitch/rules/rules.tsv của Vikey (GPL-3.0).
 fn check_auto(cases: &[(&str, &str, bool)], start: Mode) {
     for (keys, want, want_vi) in cases {
         let mut c = composer();

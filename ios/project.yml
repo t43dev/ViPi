@@ -1,5 +1,5 @@
 # ViPi cho iPhone và iPad: app chứa (cài đặt, hướng dẫn bật) + bàn phím (keyboard extension).
-# Lõi Rust: scripts/ios-core.sh tạo Core/ViPiCore.xcframework và Core/ViPiCoreFFI.swift (không lưu trong git).
+# Lõi Rust: scripts/apple-core.sh ios tạo Core/ViPiCore.xcframework và Core/ViPiCoreFFI.swift (không lưu trong git).
 # Tạo dự án Xcode: xcodegen generate (scripts/ios-build.sh làm cả hai bước). Info.plist và entitlements do XcodeGen sinh.
 name: ViPi
 options:

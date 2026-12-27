@@ -34,7 +34,7 @@ security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PW" "$KC" >/dev
 security list-keychains -d user -s "$KC" $OLD_KCS
 ID=$(security find-identity -v -p codesigning "$KC" | awk 'NR==1{print $2}')
 cd ~/vipi-ios
-[ -f ios/Core/ViPiCoreFFI.swift ] || scripts/ios-core.sh >/dev/null
+[ -f ios/Core/ViPiCoreFFI.swift ] || scripts/apple-core.sh ios >/dev/null
 mkdir -p ios/Suggest && cp -n ~/vipi-suggest-cache/*.bin ios/Suggest/ 2>/dev/null || true
 scripts/ios-suggest-models.sh
 cd ios && xcodegen generate --quiet

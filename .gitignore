@@ -6,3 +6,5 @@ build/
 .env
 .wrangler/
 __pycache__/
+/Sources/ViPiCore/
+/Sources/ViPiCore.xcframework/

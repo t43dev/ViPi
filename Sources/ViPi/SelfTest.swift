@@ -1,15 +1,13 @@
 import AppKit
 import Carbon.HIToolbox
-import ViPiCore
 
-/// Kiểm thử đầu-cuối trên máy thật: `open -n ViPi.app --args --selftest <words> <out> [gapMs] [holdMs] [variant]`.
+/// Kiểm thử đầu-cuối trên máy thật: `open -n ViPi.app --args --selftest <words> <out> [gapMs] [holdMs]`.
 /// Tiến trình này gõ phím giả ở mức HID (như bàn phím thật, có đè phím khi gõ nhanh) vào cửa sổ của nó;
-/// bản ViPi đang chạy xử lý các phím đó; cuối cùng so chữ trong cửa sổ với kết quả của TelexEngine.
+/// bản ViPi đang chạy xử lý các phím đó; cuối cùng so chữ trong cửa sổ với chữ mong đợi ghi trong <words>, mỗi dòng "phím<TAB>mong đợi".
 /// Dùng chung chữ ký với ViPi nên dùng luôn quyền Accessibility đã cấp.
 final class SelfTest: NSObject, NSApplicationDelegate {
     private let wordsPath: String, outPath: String
     private let gap: Double, hold: Double
-    private let variant: Bool
     private let chrome: String?          // "ta" | "ce" | "lx": gõ vào Chrome (textarea / contenteditable / Lexical)
     private let appTarget: String?       // bundle id: gõ vào ô đang focus của app đó (vd com.t3tools.t3code)
     private var window: NSWindow!
@@ -21,7 +19,6 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         outPath = args[1]
         gap = args.count > 2 ? Double(args[2])! / 1000 : 0.012
         hold = args.count > 3 ? Double(args[3])! / 1000 : 0.035
-        variant = args.dropFirst(4).contains("variant")
         chrome = args.dropFirst(4).first { $0.hasPrefix("chrome-") }.map { String($0.dropFirst(7)) }
         appTarget = args.dropFirst(4).first { $0.hasPrefix("app-") }.map { String($0.dropFirst(4)) }
     }
@@ -67,33 +64,11 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             out += "INPUT_SOURCE \(current)\n"
         }
 
-        // Chỉ lấy từ mà engine dựng đúng (bỏ từ mượn kiểu "abc"); kết quả mong đợi = engine
-        let words = ((try? String(contentsOfFile: wordsPath, encoding: .utf8)) ?? "")
-            .split(separator: "\n").map(String.init)
-        // giống ViPi đang chạy: có danh sách âm tiết thì chữ không phải tiếng Việt được trả lại khi gõ Space
-        let lexicon = Bundle.main.url(forResource: "vietnamese-syllables", withExtension: "txt")
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(VietnameseLexicon.init(text:))
-        let prefs = Preferences()
-        let macros = prefs.macrosEnabled ? prefs.macroTable : nil
-        func typed(_ keys: [Character]) -> String {
-            let e = TelexEngine()
-            e.lexicon = lexicon
-            for k in keys { _ = e.type(k) }
-            let shown = e.output
-            if let edit = macros.flatMap(e.expandMacro) ?? e.finishWord() {
-                return String(shown.dropLast(edit.backspaces)) + edit.insert
+        let cases: [(keys: [Character], want: String)] = ((try? String(contentsOfFile: wordsPath, encoding: .utf8)) ?? "")
+            .split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+                return parts.count == 2 ? (Array(parts[0]), String(parts[1])) : nil
             }
-            return shown
-        }
-        var cases: [(keys: [Character], want: String)] = []
-        for w in words {
-            // dòng "phím<TAB>mong đợi": gõ đúng các phím đó (vd thử gõ tắt "vn\tViệt Nam")
-            let parts = w.split(separator: "\t", omittingEmptySubsequences: false)
-            if parts.count == 2 { cases.append((Array(parts[0]), String(parts[1]))); continue }
-            guard typed(TelexEngine.telexKeys(for: w)) == w else { continue }
-            let keys = variant ? Self.marksAtEnd(w) : TelexEngine.telexKeys(for: w)
-            cases.append((keys, typed(keys)))
-        }
 
         // nơi gõ: cửa sổ của mình, hoặc một trang trong Chrome (đọc lại bằng Accessibility)
         var clear: () -> Void = { self.onMain { self.textView.string = ""; self.window.makeFirstResponder(self.textView) } }
@@ -146,7 +121,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
                 out += "BATCH_DESYNC\tstart=\(start)\tgot_words=\(got.count - 1)\n"
             }
         }
-        out += "TOTAL \(cases.count) FAIL \(fails) gap=\(Int(gap * 1000))ms hold=\(Int(hold * 1000))ms variant=\(variant) target=\(chrome.map { "chrome-\($0)" } ?? appTarget ?? "native")\n"
+        out += "TOTAL \(cases.count) FAIL \(fails) gap=\(Int(gap * 1000))ms hold=\(Int(hold * 1000))ms target=\(chrome.map { "chrome-\($0)" } ?? appTarget ?? "native")\n"
         if appTarget != nil { clear() }   // không để lại chữ thử trong app thật
         finish()
     }
@@ -186,7 +161,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: ev.code, keyDown: ev.down) else { continue }
             e.flags = ev.shift ? .maskShift : []
             // chữ của phím tính theo trạng thái Shift lúc tạo sự kiện, không theo cờ vừa đặt: ghi đúng chữ như bàn phím thật
-            if ev.char != " " && ev.char != "\n" {
+            if ev.char != " " && ev.char != "\n" && ev.char != "⌫" {
                 let units = Array(String(ev.char).utf16)
                 e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             }
@@ -280,29 +255,11 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         TISSelectInputSource(src)
     }
 
-    /// Biến thể: gõ chữ không dấu trước, dấu mũ/móc/đ và thanh ở cuối ("người" → "nguoiwf").
-    static func marksAtEnd(_ w: String) -> [Character] {
-        var base = "", marks = "", tone = ""
-        var horn = false
-        let canon = TelexEngine.telexKeys(for: w)
-        var i = 0
-        while i < canon.count {
-            let c = canon[i]
-            let next = i + 1 < canon.count ? canon[i + 1] : nil
-            if "sfrxj".contains(c), i == canon.count - 1 { tone = String(c); i += 1; continue }
-            if let n = next, n == "w", "aou".contains(c) { base.append(c); horn = true; i += 2; continue }
-            if let n = next, n == c, "aeod".contains(c) { base.append(c); marks.append(c); i += 2; continue }
-            base.append(c)
-            i += 1
-        }
-        return Array(base + marks + (horn ? "w" : "") + tone)
-    }
-
     static let keyCodes: [Character: CGKeyCode] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
         "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38,
         "k": 40, "n": 45, "m": 46, " ": 49, "\n": 36, ".": 47, ",": 43, "-": 27, "'": 39, "/": 44, ";": 41, "=": 24,
-        "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "0": 29,
+        "⌫": 51, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "0": 29,
     ]
     /// Ký tự cần giữ Shift (bố cục ABC / U.S.)
     static let shiftedKeyCodes: [Character: CGKeyCode] = [

@@ -1,7 +1,8 @@
-//! So khớp lõi Rust với đáp án mẫu xuất từ bộ gõ Swift (scripts/make-golden.sh, Tests/ViPiCoreTests/GoldenTests.swift).
+//! Đáp án mẫu của bộ gõ (tests/golden/): khoảng 200.000 đầu vào và kết quả của chúng, ban đầu xuất từ bộ gõ Swift cũ.
+//! Đổi luật gõ có chủ ý: VIPI_GOLDEN_WRITE=1 cargo test --release --test golden ghi lại kết quả, rồi xem số dòng đổi.
 
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,8 +17,12 @@ fn resources() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Resources")
 }
 
+fn golden_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.gz"))
+}
+
 fn golden(name: &str) -> Vec<String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.gz"));
+    let path = golden_path(name);
     let mut text = String::new();
     flate2::read::GzDecoder::new(std::fs::File::open(&path).expect("golden file")).read_to_string(&mut text).unwrap();
     text.lines().map(String::from).collect()
@@ -28,15 +33,17 @@ struct Report {
     name: &'static str,
     total: usize,
     bad: Vec<String>,
+    got: Vec<String>,
 }
 
 impl Report {
     fn new(name: &'static str) -> Report {
-        Report { name, total: 0, bad: vec![] }
+        Report { name, total: 0, bad: vec![], got: vec![] }
     }
 
     fn check(&mut self, want: &str, got: &str, context: &str) {
         self.total += 1;
+        self.got.push(got.to_string());
         if want != got {
             self.bad.push(format!("{context}\n   want: {want:?}\n    got: {got:?}"));
         }
@@ -47,7 +54,16 @@ impl Report {
         for b in self.bad.iter().take(15) {
             println!("  {b}");
         }
-        assert!(self.bad.is_empty(), "{}: {} of {} differ from Swift", self.name, self.bad.len(), self.total);
+        if std::env::var_os("VIPI_GOLDEN_WRITE").is_some() {
+            if !self.bad.is_empty() {
+                let file = std::fs::File::create(golden_path(&format!("{}.txt", self.name))).unwrap();
+                let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::best());
+                gz.write_all((self.got.join("\n") + "\n").as_bytes()).unwrap();
+                gz.finish().unwrap();
+            }
+            return;
+        }
+        assert!(self.bad.is_empty(), "{}: {} of {} changed", self.name, self.bad.len(), self.total);
     }
 }
 
@@ -56,7 +72,7 @@ fn enc(e: Option<TextEdit>) -> String {
 }
 
 #[test]
-fn telex_matches_swift() {
+fn telex() {
     let lexicon = Arc::new(VietnameseLexicon::new(
         &std::fs::read_to_string(resources().join("vietnamese-syllables.txt")).unwrap(),
     ));
@@ -66,7 +82,8 @@ fn telex_matches_swift() {
     for line in golden("telex.txt") {
         let f: Vec<&str> = line.split('\t').collect();
         if f[0] == "keys" {
-            r.check(f[2], &telex_keys(f[1]).into_iter().collect::<String>(), &format!("telexKeys {}", f[1]));
+            let got = format!("keys\t{}\t{}", f[1], telex_keys(f[1]).into_iter().collect::<String>());
+            r.check(&line, &got, &format!("telexKeys {}", f[1]));
             continue;
         }
         let (modern, spell) = match f[0] {
@@ -107,7 +124,7 @@ fn telex_matches_swift() {
 }
 
 #[test]
-fn auto_switch_matches_swift() {
+fn auto_switch() {
     let mut auto = AutoSwitch::open(&resources()).unwrap();
     let mut r = Report::new("autoswitch");
     for line in golden("autoswitch.txt") {
@@ -164,7 +181,7 @@ fn cands(e: &PinyinEngine, n: usize) -> String {
 }
 
 #[test]
-fn pinyin_matches_swift() {
+fn pinyin() {
     let py = Pinyin::load();
     let lines = golden("pinyin.txt");
     let mut r = Report::new("pinyin");
@@ -184,7 +201,7 @@ fn pinyin_matches_swift() {
     }
     r.finish();
 
-    // chọn từng phần, Backspace, Enter, học từ: đúng thủ tục của GoldenTests.swift
+    // chọn từng phần, Backspace, Enter, học từ
     let inputs: Vec<String> =
         lines.iter().filter(|l| l.starts_with("u\t")).map(|l| l.split('\t').nth(1).unwrap().to_string()).collect();
     let mut r = Report::new("pinyin-select");
@@ -231,18 +248,19 @@ fn pinyin_matches_swift() {
 }
 
 #[test]
-fn traditional_and_bigram_match_swift() {
+fn traditional_and_bigram() {
     let py = Pinyin::load();
     let mut r = Report::new("convert");
     for line in golden("convert.txt") {
-        let (phrase, want) = line.split_once('\t').unwrap();
-        r.check(want, &py.traditional.convert(phrase), phrase);
+        let phrase = line.split_once('\t').unwrap().0;
+        r.check(&line, &format!("{phrase}\t{}", py.traditional.convert(phrase)), phrase);
     }
     r.finish();
     let mut r = Report::new("bigram");
     for line in golden("bigram.txt") {
         let f: Vec<&str> = line.split('\t').collect();
-        r.check(f[2], &py.bigram.log_prob(f[0], f[1], 1e-5).to_bits().to_string(), &format!("{} {}", f[0], f[1]));
+        let got = format!("{}\t{}\t{}", f[0], f[1], py.bigram.log_prob(f[0], f[1], 1e-5).to_bits());
+        r.check(&line, &got, &format!("{} {}", f[0], f[1]));
     }
     r.finish();
 }

@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import ViPiCore
 
 /// `ViPi --render <prefix>`: chụp mọi màn với dữ liệu mẫu, dùng để so với thiết kế và cập nhật assets/readme.
 /// Màn hình phải đang bật (caffeinate -u). Nên chạy bằng bundle id riêng để defaults sạch.
@@ -11,11 +10,10 @@ enum Snapshots {
         app.setActivationPolicy(.regular)
         let prefs = Preferences()
         app.appearance = prefs.appearance.nsAppearance
-        let dictionary = PinyinUserDictionary(fileURL: nil)
 
         for (tab, name) in ["general", "vietnamese", "chinese", "shortcuts"].enumerated() {
             add("settings-\(name)", titled: tr("ViPi Settings"), SettingsView(
-                prefs: prefs, updater: Updater(), userDictionary: dictionary, onRecording: { _ in }, showSecureInput: {},
+                prefs: prefs, updater: Updater(), countLearned: { 0 }, clearLearned: {}, onRecording: { _ in }, showSecureInput: {},
                 navigation: SettingsNavigation(tab: tab)))
         }
 

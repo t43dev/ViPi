@@ -1,5 +1,4 @@
 import AppKit
-import ViPiCore
 
 let app = NSApplication.shared
 let args = CommandLine.arguments

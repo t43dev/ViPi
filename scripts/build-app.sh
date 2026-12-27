@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build ViPi.app (universal arm64 + x86_64): Developer ID → signed, notarized DMG; otherwise ad-hoc zip, into build/.
-# Run on macOS with Xcode command line tools: VERSION=0.1.0 BUILD=1 scripts/build-app.sh
+# Run on macOS with Xcode and Rust: VERSION=0.1.0 BUILD=1 scripts/build-app.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -8,6 +8,7 @@ VERSION="${VERSION:-0.1.0}"
 BUILD="${BUILD:-1}"
 APP=build/ViPi.app
 
+scripts/apple-core.sh mac
 swift build -c release --arch arm64 --arch x86_64
 BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
 

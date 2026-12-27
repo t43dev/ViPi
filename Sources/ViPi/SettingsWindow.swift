@@ -13,15 +13,17 @@ final class SettingsWindowController {
     private let navigation = SettingsNavigation()
     private let prefs: Preferences
     private let updater: Updater
-    private let userDictionary: PinyinUserDictionary
+    private let learnedCount: () -> Int
+    private let clearLearned: () -> Void
     private let onRecording: (Bool) -> Void
     private let showSecureInput: () -> Void
 
-    init(prefs: Preferences, updater: Updater, userDictionary: PinyinUserDictionary,
+    init(prefs: Preferences, updater: Updater, learnedCount: @escaping () -> Int, clearLearned: @escaping () -> Void,
          onRecording: @escaping (Bool) -> Void, showSecureInput: @escaping () -> Void) {
         self.prefs = prefs
         self.updater = updater
-        self.userDictionary = userDictionary
+        self.learnedCount = learnedCount
+        self.clearLearned = clearLearned
         self.onRecording = onRecording
         self.showSecureInput = showSecureInput
     }
@@ -29,7 +31,7 @@ final class SettingsWindowController {
     func show(tab: Int? = nil) {
         if let tab { navigation.tab = tab }
         if window == nil {
-            let view = SettingsView(prefs: prefs, updater: updater, userDictionary: userDictionary,
+            let view = SettingsView(prefs: prefs, updater: updater, countLearned: learnedCount, clearLearned: clearLearned,
                                     onRecording: onRecording, showSecureInput: showSecureInput, navigation: navigation)
             let w = NSWindow(contentViewController: NSHostingController(rootView: view))
             w.styleMask = [.titled, .closable]
@@ -49,7 +51,8 @@ final class SettingsWindowController {
 struct SettingsView: View {
     @ObservedObject var prefs: Preferences
     @ObservedObject var updater: Updater
-    let userDictionary: PinyinUserDictionary
+    let countLearned: () -> Int
+    let clearLearned: () -> Void
     let onRecording: (Bool) -> Void
     let showSecureInput: () -> Void
     @ObservedObject var navigation: SettingsNavigation
@@ -156,12 +159,12 @@ struct SettingsView: View {
             HelpText(tr("Words and phrases you choose come first next time. They are stored only on this Mac."))
             CardDivider()
             SettingRow(title: tr("%@ learned words", String(learnedCount))) {
-                Button(tr("Clear")) { userDictionary.clear(); learnedCount = 0 }
+                Button(tr("Clear")) { clearLearned(); learnedCount = 0 }
                     .buttonStyle(GlassButtonStyle())
                     .disabled(learnedCount == 0)
             }
         }
-        .onAppear { learnedCount = userDictionary.count }
+        .onAppear { learnedCount = countLearned() }
         card {
             Text(tr("Fuzzy pinyin"))
                 .font(.system(size: 13, weight: .semibold))
@@ -170,7 +173,7 @@ struct SettingsView: View {
                 .padding(.bottom, 4)
             HelpText(tr("Treat these sounds as the same, so zong also finds zhong."))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3), spacing: 8) {
-                ForEach(FuzzyRule.all) { rule in
+                ForEach(fuzzyOptions(), id: \.id) { rule in
                     Toggle(rule.label, isOn: fuzzy(rule.id))
                         .toggleStyle(BrandCheckboxStyle())
                         .font(.system(size: 13, design: .monospaced))

@@ -4,11 +4,11 @@ import ViPiCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
-    private let controller = InputController()
     private let secureInput = SecureInputMonitor()
     private lazy var secureWindow = SecureInputWindowController(monitor: secureInput, prefs: prefs)
     private let updater = Updater()
     private let prefs = Preferences()
+    private let controller = InputController(composer: AppDelegate.loadCore())
     private lazy var aboutWindow = AboutWindowController(updater: updater, prefs: prefs) { [weak self] in self?.settingsWindow.show(tab: 0) }
     private lazy var firstRunWindow = FirstRunWindowController { [weak self] close in
         FirstRunView(prefs: self?.prefs ?? Preferences(),
@@ -20,17 +20,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      close: close)
     }
     private lazy var settingsWindow = SettingsWindowController(
-        prefs: prefs, updater: updater, userDictionary: userDictionary,
+        prefs: prefs, updater: updater,
+        learnedCount: { [weak self] in self?.withLearnedWords { Int($0.learnedCount()) } ?? 0 },
+        clearLearned: { [weak self] in self?.withLearnedWords { $0.clearLearned() } },
         onRecording: { [weak self] in self?.controller.isRecordingShortcut = $0 },
         showSecureInput: { [weak self] in self?.secureWindow.show() })
-    /// Từ/cụm tiếng Trung người dùng đã chọn, lưu trong Application Support/ViPi/learned.json.
-    private let userDictionary = PinyinUserDictionary(
-        fileURL: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("ViPi/learned.json"))
-    private var traditional: ChineseConverter?
+    /// Từ/cụm tiếng Trung người dùng đã chọn.
+    private let learnedFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("ViPi/learned.json").path
+    private var autoSwitchOn = false
     private let hud = ModeHUD()
     private var permissionTimer: Timer?
-    private var lexicon: VietnameseLexicon?
     private let defaults = UserDefaults.standard
 
     private var mode: InputMode {
@@ -88,10 +88,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
 
         controller.mode = mode
-        if let url = Bundle.main.url(forResource: "vietnamese-syllables", withExtension: "txt"),
-           let text = try? String(contentsOf: url, encoding: .utf8) {
-            lexicon = VietnameseLexicon(text: text)
-        }
         prefs.onChange = { [weak self] in self?.applyPreferences() }
         applyPreferences()
         controller.onCycleMode = { [weak self] in self?.switchMode() }
@@ -100,7 +96,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         secureInput.onChange = { [weak self] in self?.updateIcon() }
         secureInput.start()
 
-        loadDictionary()
         setUpLoginItemOnFirstLaunch()
         updater.start()
         startTap(prompt: false)
@@ -118,24 +113,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Setup
 
-    private func loadDictionary() {
-        guard let dir = Bundle.main.resourceURL else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let dict = try PinyinDictionary(directory: dir)
-                let s2t = try? ChineseConverter(contentsOf: dir.appendingPathComponent("s2t.bin"))
-                let bigram = try? BigramModel(contentsOf: dir.appendingPathComponent("bigram.bin"))
-                DispatchQueue.main.async {
-                    self.traditional = s2t
-                    let engine = PinyinEngine(dictionary: dict)
-                    engine.bigram = bigram
-                    self.controller.pinyin = engine
-                    self.applyPreferences()   // engine mới sinh: áp âm mờ, phồn thể, học từ
-                }
-            } catch {
-                NSLog("ViPi: cannot load pinyin dictionary: \(error)")
-            }
+    private static func loadCore() -> ViPiComposer {
+        do {
+            return try ViPiComposer(resourceDir: Bundle.main.resourcePath ?? "")
+        } catch {
+            NSLog("ViPi: cannot load dictionaries: \(error)")
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = tr("ViPi cannot read its dictionaries")
+            alert.informativeText = tr("The app is damaged. Download ViPi again and replace this copy.")
+            alert.runModal()
+            exit(1)
         }
+    }
+
+    private func withLearnedWords<T>(_ body: (ViPiComposer) -> T) -> T {
+        controller.composer.setLearning(on: true, file: learnedFile)
+        defer { controller.composer.setLearning(on: prefs.learnWords, file: learnedFile) }
+        return body(controller.composer)
     }
 
     /// `prompt`: hỏi bằng hộp thoại hệ thống (cũng thêm ViPi vào danh sách Accessibility); lúc mở app đã có màn chào.
@@ -245,36 +240,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showSettings() { settingsWindow.show() }
 
     private func applyPreferences() {
-        controller.telex.modernToneStyle = prefs.modernToneStyle
-        controller.telex.spellCheck = prefs.spellCheck
-        controller.telex.lexicon = prefs.spellCheck && prefs.restoreNonVietnamese ? lexicon : nil
+        let composer = controller.composer
+        composer.setVietnameseOptions(modernToneStyle: prefs.modernToneStyle, spellCheck: prefs.spellCheck,
+                                      restoreNonVietnamese: prefs.restoreNonVietnamese)
         // VE là một bộ gõ: từ tắt theo một trong hai công tắc, dù lúc đó đang ở tiếng Việt hay tiếng Anh
         let macrosEverywhere = prefs.autoSwitch && (prefs.macrosEnabled || prefs.macrosInEnglish)
-        controller.macros = macrosEverywhere || prefs.macrosEnabled ? prefs.macroTable : nil
-        controller.englishMacros = macrosEverywhere || prefs.macrosInEnglish ? prefs.macroTable : nil
-        controller.fullWidthPunctuation = prefs.fullWidthPunctuation
-        if !prefs.autoSwitch {
-            controller.autoSwitch = nil
-        } else if controller.autoSwitch == nil, let auto = loadAutoSwitch() {
-            controller.autoSwitch = auto
-            if mode == .vietnamese { setMode(.english) }   // vừa bật (hoặc mở app): VE bắt đầu ở tiếng Anh; đang gõ Trung thì để yên
-        }
-        if let py = controller.pinyin {
-            if py.fuzzyRules != prefs.fuzzyRules { py.fuzzyRules = prefs.fuzzyRules }
-            let converter = prefs.traditionalChinese ? traditional : nil
-            if py.converter !== converter { py.converter = converter }
-            py.userDictionary = prefs.learnWords ? userDictionary : nil
-        }
+        composer.setShortcuts(shortcuts: prefs.macros.map { Shortcut(key: $0.key.trimmingCharacters(in: .whitespaces), text: $0.text) },
+                              inVietnamese: macrosEverywhere || prefs.macrosEnabled,
+                              inEnglish: macrosEverywhere || prefs.macrosInEnglish)
+        composer.setFullWidthPunctuation(on: prefs.fullWidthPunctuation)
+        composer.setFuzzyRules(ids: Array(prefs.fuzzyRules))
+        composer.setTraditional(on: prefs.traditionalChinese)
+        composer.setLearning(on: prefs.learnWords, file: learnedFile)
+        composer.setAutoSwitch(on: prefs.autoSwitch)
+        // vừa bật (hoặc mở app): VE bắt đầu ở tiếng Anh; đang gõ Trung thì để yên
+        if prefs.autoSwitch, !autoSwitchOn, mode == .vietnamese { setMode(.english) }
+        autoSwitchOn = prefs.autoSwitch
         controller.shortcut = prefs.shortcut
         NSApp.appearance = prefs.appearance.nsAppearance
         settingsWindow.relocalize()
         aboutWindow.relocalize()
         secureWindow.relocalize()
         updateIcon()
-    }
-
-    private func loadAutoSwitch() -> AutoSwitch? {
-        Bundle.main.resourceURL.flatMap { try? AutoSwitch(directory: $0) }
     }
 
     @objc private func showSecureInput() { secureWindow.show() }

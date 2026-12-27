@@ -1,15 +1,17 @@
 # Building ViPi from source
 
-macOS 13+, Xcode command line tools:
+macOS 13+, Xcode and Rust:
 
 ```sh
-swift test                           # engines (also runs on Linux)
+cd core && cargo test --release      # the input engine (also runs on Linux)
 VERSION=0.1.0 scripts/build-app.sh   # → build/ViPi.app + build/ViPi-0.1.0.zip (ad-hoc signed)
 ```
 
+The Mac app is AppKit and SwiftUI in `Sources/ViPi`; the typing engine is the shared Rust core below. `scripts/apple-core.sh mac` (called by `build-app.sh`) builds it as `Sources/ViPiCore.xcframework` and generates its Swift bindings in `Sources/ViPiCore/`; neither is in git, and `swift build` alone needs them first. `InputController` turns key events into `ViPiComposer.handleKey` calls and posts what the core answers.
+
 With `SIGN_IDENTITY="Developer ID Application: …"` the script signs with the hardened runtime and makes `build/ViPi-x.y.z.dmg`; with `NOTARY_KEY`/`NOTARY_KEY_ID`/`NOTARY_ISSUER` (App Store Connect API key) it also notarizes and staples the DMG. `scripts/mac-release.sh <version>` does all of this on a build Mac and attaches the DMG to the GitHub release `v<version>`.
 
-`open -n /Applications/ViPi.app --args --selftest <words.txt> <out.txt> [gapMs] [holdMs] [variant]` types every word through the running ViPi with overlapping key presses and reports any word that comes out wrong.
+`open -n /Applications/ViPi.app --args --selftest <words.txt> <out.txt> [gapMs] [holdMs]` types every line of `words.txt` (`keys<TAB>expected text`; `@` clicks the mouse, `⌫` is Backspace) through the running ViPi with overlapping key presses and reports any that comes out wrong.
 
 CI (`.github/workflows/build.yml`) runs the tests and uploads an unsigned build as an artifact.
 
@@ -21,13 +23,13 @@ The app does not read the `.tsv` files. `python3 -I scripts/build-tables.py` tur
 
 ## Shared Rust core
 
-`core/` is the input engine in Rust (crate `vipi-core`) for the Android, iOS and, later, macOS apps: Telex, Pinyin, the Vietnamese/English auto switch, text shortcuts, and `Composer`, which runs the per-mode key handling of `InputController.swift` and tells the platform what to delete, insert or let through. It reads the same `Resources/` files.
+`core/` is the input engine in Rust (crate `vipi-core`) for every ViPi platform: Telex, Pinyin, the Vietnamese/English auto switch, text shortcuts, and `Composer`, which handles each key per mode and tells the platform what to delete, insert or let through. It reads the same `Resources/` files.
 
 ```sh
-cd core && cargo test --release      # unit tests, Composer tests, and parity with the Swift engines
+cd core && cargo test --release      # engine, Composer and golden tests
 ```
 
-`core/tests/golden/` holds what the Swift engines produce for about 200,000 inputs (every syllable, English words, random keys, Pinyin sentences, selections, learning, Traditional output). `scripts/make-golden.sh` regenerates it from `Tests/ViPiCoreTests/GoldenTests.swift`; while both engines exist, change them together and rerun it.
+`core/tests/golden/` holds the engine's answers for about 200,000 inputs (every syllable, English words, random keys, Pinyin sentences, selections, learning, Traditional output). They were first written by the Swift engines the Mac app used until 0.5.9. After a deliberate rule change, `VIPI_GOLDEN_WRITE=1 cargo test --release --test golden -- --nocapture` prints how many answers changed, with examples, and rewrites the files; check that only the intended ones did.
 
 `core/src/suggest/` is the word suggestion bar, slip correction and sentence-aware key picking of the iOS keyboard (`ios/ViPiKeyboard/Suggest/`, from Vikey), ported for Android and HarmonyOS: the model readers (`lm.rs`, `nn.rs`), the tap model (`tap.rs`), the keep lists (`keep.rs`, `Resources/keep-words*.txt`) and ViPi's rules (`suggester.rs`). Through uniffi it is `ViPiSuggest`, a second object next to `ViPiComposer` with its own lock. Its four model files (65 MB) are not in git: `scripts/suggest-models.sh [dir]` downloads them from Vikey at a pinned commit into `build/suggest` (default) and checks their SHA-256. `cargo test` compares the port with the Swift code (`core/tests/suggest.rs` against `core/tests/golden/suggest.txt.gz`) when the files are in `VIPI_SUGGEST_MODELS` or `build/suggest`, and skips those tests otherwise. After changing the Swift side, regenerate the answers on a Mac with `scripts/make-suggest-golden.sh` (it compiles `ios/Tools/suggest-golden/main.swift` with the keyboard's Swift files; models from `VIPI_SUGGEST_MODELS`, default `ios/Suggest`). Timings: `cargo test --release --test suggest -- --ignored --nocapture`.
 
@@ -60,7 +62,7 @@ On first launch the data files are copied from the APK to the app's files direct
 ```
 scripts/ios-dev.sh            # from the dev machine: copy the tree to a Mac (MAC in .env) and build there
 scripts/ios-build.sh [--core] # on the Mac: Rust core if needed, xcodegen, simulator build
-scripts/ios-core.sh           # on the Mac: ios/Core/ViPiCore.xcframework + ViPiCoreFFI.swift
+scripts/apple-core.sh ios     # on the Mac: ios/Core/ViPiCore.xcframework + ViPiCoreFFI.swift
 scripts/ios-type.sh "<taps>" [simulator] [name]  # on the Mac: type with ViPi in the simulator, print the text, take a screenshot
 ```
 
@@ -81,4 +83,4 @@ The iOS keyboard's word suggestions, slip correction and sentence-aware key area
 
 ## Website
 
-`site/` is the static page served at [vipi.t43.app](https://vipi.t43.app) (Cloudflare Pages project `vipi`). `scripts/site.sh` assembles `build/site` from it, the README screenshots, the syllable list and a cut-down Pinyin dictionary (`scripts/site-pinyin.py`); `scripts/site.sh deploy` also uploads it, using `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from `.env`. The typing demo in `site/app.js` ports the Telex rules of `TelexEngine.swift`; keep them in step when the engine changes.
+`site/` is the static page served at [vipi.t43.app](https://vipi.t43.app) (Cloudflare Pages project `vipi`). `scripts/site.sh` assembles `build/site` from it, the README screenshots, the syllable list and a cut-down Pinyin dictionary (`scripts/site-pinyin.py`); `scripts/site.sh deploy` also uploads it, using `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from `.env`. The typing demo in `site/app.js` ports the Telex rules of `core/src/telex.rs`; keep them in step when the engine changes.

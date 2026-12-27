@@ -1,5 +1,5 @@
 // ViPi site: appearance toggle, latest version, settings tabs and the typing demo.
-// The Telex rules below are a direct port of Sources/ViPiCore/TelexEngine.swift.
+// The Telex rules below are a direct port of core/src/telex.rs.
 (() => {
   'use strict';
   const $ = (s, el = document) => el.querySelector(s);

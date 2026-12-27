@@ -117,6 +117,10 @@ private let translations: [String: (vi: String, zh: String)] = [
     "Treat these sounds as the same, so zong also finds zhong.":
         ("Coi các âm này là một, vd gõ zong vẫn ra zhong.", "将这些读音视为相同，例如输入 zong 也能找到 zhong。"),
 
+    "ViPi cannot read its dictionaries": ("ViPi không đọc được từ điển", "ViPi 无法读取词典"),
+    "The app is damaged. Download ViPi again and replace this copy.":
+        ("Ứng dụng bị hỏng. Hãy tải lại ViPi và thay bản này.", "应用已损坏。请重新下载 ViPi 并替换此副本。"),
+
     // Giới thiệu, cập nhật
     "Version %@ (%@)": ("Phiên bản %@ (%@)", "版本 %@ (%@)"),
     "Vietnamese Telex + Chinese Pinyin in one input tool.\nMade because macOS had no sensible way to type both.":

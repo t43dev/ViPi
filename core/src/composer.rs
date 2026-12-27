@@ -1,7 +1,6 @@
 //! Bộ điều phối dùng chung cho mọi nền tảng: nhận phím (đã giải mã) theo chế độ Việt / Trung / Anh, gọi Telex,
 //! Pinyin, gõ tắt và tự đổi Anh/Việt, rồi trả về việc nền tảng phải làm (xoá/chèn chữ, cho phím đi qua, đổi chế độ).
 //! Phần riêng của từng nền tảng (bắt phím, gửi phím giả, vẽ khung chọn chữ, vị trí con trỏ) nằm ngoài.
-//! Hành vi giống InputController.swift của bản macOS 0.4.0.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

@@ -8,11 +8,11 @@ Vietnamese Telex + Chinese Pinyin keyboard for macOS, iOS/iPadOS, Android and Ha
 - Before pushing a new ref run `git log --format='%an <%ae>' <ref> | sort -u` and make sure only the noreply identity shows. Never push `refs/t3/*` or `refs/stash` (they can hold old commits with a real email).
 - `main` is protected against force-push; secret scanning and push protection are on.
 
-## Two engines, hand-mirrored
-- macOS runs the Swift engines (`Sources/ViPiCore`); Android, iOS and HarmonyOS run the Rust core (`core/`). A behaviour change goes into **both**, then regenerate the goldens with `scripts/make-golden.sh` (runs on a Mac) and run `cd core && cargo test --release`.
+## One engine
+- Every platform runs the Rust core (`core/`): macOS and iOS through uniffi Swift bindings, Android through uniffi Kotlin, HarmonyOS through NAPI. After a deliberate behaviour change run `cd core && VIPI_GOLDEN_WRITE=1 cargo test --release --test golden -- --nocapture` and check that only the intended answers changed.
 - Suggestion/slip-correction code is Rust in `core/src/suggest/` and Swift in `ios/ViPiKeyboard/Suggest/`; regenerate its goldens with `scripts/make-suggest-golden.sh` (Mac). The 65 MB models are not in git: `scripts/suggest-models.sh`.
 - After any change under `core/`, rebuild the HarmonyOS `libvipi.so` (`scripts/harmony-native.sh`, on the build Mac). The prebuilt copies in `harmony/entry/libs/` are committed and go stale silently.
-- `site/app.js` ports the Telex rules of `TelexEngine.swift`: update it with the engine and redeploy (`scripts/site.sh deploy`).
+- `site/app.js` ports the Telex rules of `core/src/telex.rs`: update it with the engine and redeploy (`scripts/site.sh deploy`).
 - Before changing any auto-switch heuristic, run the dictionary sweep (`core/tests/sweep.rs`, `VIPI_SWEEP_WORDS=<file> cargo test --release --test sweep -- --ignored --nocapture`) and compare with the previous commit in a `git worktree`.
 
 ## Git habits
