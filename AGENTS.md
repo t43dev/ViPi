@@ -28,7 +28,7 @@ Vietnamese Telex + Chinese Pinyin keyboard for macOS, iOS/iPadOS, Android and Ha
 
 ## macOS test traps
 - Do not install a `scripts/mac-dev.sh` build over `/Applications/ViPi.app`: that is the Developer ID release, and the dev signature has no Accessibility grant (self-test prints `NO_ACCESSIBILITY`, typing stops working).
-- `--selftest` posts HID events: the display must be awake (`caffeinate -u -t 120 &`, wait ~3 s) or every case returns empty. The input method must already run in another process (`open -n` first). Run dev bundles by their executable path, not `open`.
+- `--selftest` posts HID events: the display must be awake (`caffeinate -u -t 120 &`, wait ~3 s) and the screen unlocked (`ioreg -n Root -d1 | grep IOConsoleLocked`), or every case returns empty. The input method must already run in another process (`open -n` first). Run dev bundles by their executable path, not `open`.
 - The self-test writes into the real `learned.json` (fixed path, not per bundle id) in Chinese mode: back it up and restore it. It cannot type `-`, and capitals lag by one key (harness artefact; unit tests cover them).
 - Auto-switch state carries between self-test lines: set `defaults write dev.t43.vipi mode …` and relaunch before each run.
 
