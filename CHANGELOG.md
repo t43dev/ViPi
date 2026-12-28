@@ -4,6 +4,10 @@ What changed in each ViPi release. Download the latest from [Releases](../../rel
 
 ## Unreleased
 
+## 0.5.10 · 2026-12-28
+
+macOS 0.5.10, iPhone and iPad 0.1.4.
+
 ### Changed
 - **Mac: the same typing engine as iPhone, iPad and Android.** The Mac app now runs the shared Rust core instead of its own Swift copy, so a typing fix reaches every platform at once. Typing is meant to feel exactly the same.
 - **iPhone and iPad: word suggestions and slip correction come from the shared Rust core too,** the same code as on Android. The words offered are the same as before.
