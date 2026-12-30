@@ -11,11 +11,13 @@ case "${1:-}" in
   ios)
     export IPHONEOS_DEPLOYMENT_TARGET=26.0
     TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim)
+    FEATURES=speech
     FRAMEWORK=$ROOT/ios/Core/ViPiCore.xcframework
     BINDINGS=$ROOT/ios/Core ;;
   mac)
     export MACOSX_DEPLOYMENT_TARGET=13.0
     TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
+    FEATURES=
     FRAMEWORK=$ROOT/Sources/ViPiCore.xcframework
     BINDINGS=$ROOT/Sources/ViPiCore ;;
   *) echo "usage: scripts/apple-core.sh ios|mac" >&2; exit 2 ;;
@@ -25,13 +27,13 @@ rustup target add "${TARGETS[@]}" >/dev/null 2>&1 || true
 cd core
 # thư viện được phát hành công khai: không để lộ đường dẫn của máy build
 export RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$ROOT=/vipi"
-cargo build --release --features uniffi "${TARGETS[@]/#/--target=}"
+cargo build --release --features "uniffi,$FEATURES" "${TARGETS[@]/#/--target=}"
 # uniffi đọc mô tả giao diện từ thư viện chưa strip của máy build
-cargo build --features uniffi
+cargo build --features "uniffi,$FEATURES"
 LIB=target/debug/libvipi_core.dylib
 GEN=$(mktemp -d)
 trap 'rm -rf "$GEN"' EXIT
-cargo run -q --features bindgen --bin uniffi-bindgen -- generate --library "$LIB" --language swift --out-dir "$GEN"
+cargo run -q --features "bindgen,$FEATURES" --bin uniffi-bindgen -- generate --library "$LIB" --language swift --out-dir "$GEN"
 
 mkdir -p "$GEN/headers" "$GEN/mac" "$BINDINGS"
 cp "$GEN/ViPiCoreFFIFFI.h" "$GEN/headers/"

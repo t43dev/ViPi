@@ -11,9 +11,11 @@ Vietnamese Telex + Chinese Pinyin keyboard for macOS, iOS/iPadOS, Android and Ha
 ## One engine
 - Every platform runs the Rust core (`core/`): macOS and iOS through uniffi Swift bindings, Android through uniffi Kotlin, HarmonyOS through NAPI. After a deliberate behaviour change run `cd core && VIPI_GOLDEN_WRITE=1 cargo test --release --test golden -- --nocapture` and check that only the intended answers changed.
 - Suggestions and slip correction are `core/src/suggest/` on iOS and Android (HarmonyOS does not use it yet); `core/tests/suggest.rs` skips itself without the 65 MB models, which are not in git: `scripts/suggest-models.sh`. Run it on the build Mac too after touching `nn.rs` (Apple devices use Accelerate there).
-- After any change under `core/`, rebuild the HarmonyOS `libvipi.so` (`scripts/harmony-native.sh`, on the build Mac). The prebuilt copies in `harmony/entry/libs/` are committed and go stale silently.
+- After any change under `core/`, rebuild the HarmonyOS `libvipi.so` (`scripts/harmony-native.sh`, on the build Mac; not needed for code behind the `speech` feature, which only iOS turns on). The prebuilt copies in `harmony/entry/libs/` are committed and go stale silently.
 - `site/app.js` ports the Telex rules of `core/src/telex.rs`: update it with the engine and redeploy (`scripts/site.sh deploy`).
 - Before changing any auto-switch heuristic, run the dictionary sweep (`core/tests/sweep.rs`, `VIPI_SWEEP_WORDS=<file> cargo test --release --test sweep -- --ignored --nocapture`) and compare with the previous commit in a `git worktree`.
+
+- Voice typing (iOS) records through WebKit inside the keyboard, which Apple does not document: check it on a real phone after every iOS update and before every release. How it works and its memory limits: `docs/development.md`.
 
 ## Git habits
 - **Never `git stash`** in this repo: work is often uncommitted in the tree across sessions. Use a worktree.

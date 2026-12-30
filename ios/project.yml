@@ -11,7 +11,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.4"
+    MARKETING_VERSION: "0.1.5"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
@@ -40,6 +40,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
+        NSMicrophoneUsageDescription: The ViPi keyboard listens only while you dictate, and turns your voice into text on this device.
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
@@ -96,7 +97,7 @@ targets:
         buildPhase: resources
       - path: ../Resources/autoswitch-pairs.bin
         buildPhase: resources
-      # mô hình gợi ý từ (scripts/ios-suggest-models.sh tải về ios/Suggest/, không lưu trong git); cũng đọc bằng mmap
+      # mô hình gợi ý từ (scripts/ios-models.sh tải về ios/Suggest/, không lưu trong git); cũng đọc bằng mmap
       - path: ../Resources/keep-words.txt
         buildPhase: resources
       - path: ../Resources/keep-words-chat.txt
@@ -109,6 +110,12 @@ targets:
         buildPhase: resources
       - path: Suggest/SuggestVINN.bin
         buildPhase: resources
+      - path: Speech/vi.tzf
+        buildPhase: resources
+      - path: Speech/zh.tzf
+        buildPhase: resources
+      - path: Speech/silero_vad.onnx
+        buildPhase: resources
     dependencies:
       - framework: Core/ViPiCore.xcframework
         embed: false
@@ -118,6 +125,7 @@ targets:
         CFBundleDisplayName: ViPi
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: The ViPi keyboard listens only while you dictate, and turns your voice into text on this device.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
@@ -125,7 +133,7 @@ targets:
             IsASCIICapable: false
             PrefersRightToLeft: false
             PrimaryLanguage: vi-VN
-            # Full Access chỉ để rung; bàn phím gõ đầy đủ khi không bật
+            # Full Access chỉ để rung và gõ bằng giọng nói; bàn phím gõ đầy đủ khi không bật
             RequestsOpenAccess: true
     entitlements:
       path: ViPiKeyboard/ViPiKeyboard.entitlements

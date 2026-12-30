@@ -562,6 +562,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyasr"
+version = "0.1.0"
+
+[[package]]
 name = "toml"
 version = "0.5.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -710,6 +714,7 @@ dependencies = [
  "flate2",
  "memmap2",
  "serde_json",
+ "tinyasr",
  "uniffi",
 ]
 

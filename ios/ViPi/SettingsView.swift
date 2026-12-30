@@ -1,3 +1,4 @@
+import AVFAudio
 import SwiftUI
 import UIKit
 
@@ -17,12 +18,15 @@ struct SettingsView: View {
     @AppStorage(Prefs.haptics, store: Prefs.shared) private var haptics = true
     @AppStorage(Prefs.autoCap, store: Prefs.shared) private var autoCap = true
     @AppStorage(Prefs.doubleSpace, store: Prefs.shared) private var doubleSpace = true
+    @AppStorage(Prefs.voice, store: Prefs.shared) private var voice = false
+    @State private var microphone = AVAudioApplication.shared.recordPermission
 
     @State private var fuzzy = Set(Prefs.fuzzyRules)
     @State private var trial = ""
     @State private var second = ""
     @State private var clearRequested = false
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
 
     private let fuzzyChoices = fuzzyOptions()
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -100,6 +104,21 @@ struct SettingsView: View {
                 }
             }
 
+            Section {
+                option("Voice typing", "Tap the microphone above the keys and speak: Vietnamese while typing Vietnamese and English, Chinese while typing Chinese. Needs Full Access: Settings → Apps → ViPi → Keyboards → Allow Full Access.", $voice)
+                if voice && microphone == .denied {
+                    Button("Allow the microphone in Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                }
+            } header: {
+                Text("Voice")
+            } footer: {
+                Text("Your voice becomes text on this device. ViPi does not record it to a file or send it anywhere.")
+            }
+            .onChange(of: voice) { _, on in if on { askForMicrophone() } }
+            .onChange(of: phase) { _, now in if now == .active { microphone = AVAudioApplication.shared.recordPermission } }
+
             Section("Appearance") {
                 option("Show key popup", "Show a larger letter above the key you press.", $keyPopup)
             }
@@ -128,6 +147,13 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("ViPi")
+    }
+
+    private func askForMicrophone() {
+        Task {
+            _ = await AVAudioApplication.requestRecordPermission()
+            microphone = AVAudioApplication.shared.recordPermission
+        }
     }
 
     private func option(_ title: String, _ detail: String?, _ isOn: Binding<Bool>) -> some View {

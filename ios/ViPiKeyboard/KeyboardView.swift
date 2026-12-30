@@ -9,6 +9,7 @@ protocol KeyboardViewDelegate: AnyObject {
     func keyboardPickSuggestion(_ index: Int)
     func keyboardTypePunctuation(_ text: String)
     func keyboardPickWord(_ index: Int)
+    func keyboardToggleVoice()
     func keyboardDismiss()
     func keyboardDidLayOut(_ keys: [TouchKeyRect])
     /// Phím mà một lần chạm trên bàn chữ của điện thoại gõ (`index`: phím ở chỗ chạm).
@@ -130,6 +131,7 @@ final class KeyboardView: UIView {
         bar.onSuggestion = { [weak self] in self?.delegate?.keyboardPickSuggestion($0) }
         bar.onPunctuation = { [weak self] in self?.delegate?.keyboardTypePunctuation($0) }
         bar.onWord = { [weak self] in self?.delegate?.keyboardPickWord($0) }
+        bar.onMic = { [weak self] in self?.delegate?.keyboardToggleVoice() }
         addSubview(bar)
         nextKeyboardButton.isHidden = true
         addSubview(nextKeyboardButton)

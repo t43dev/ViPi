@@ -80,6 +80,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     /// Ô nhập này có nhận gợi ý và tự sửa không (như bàn phím hệ thống: không ở ô địa chỉ, email, số, ô tắt tự sửa).
     private var suggestsHere = false
 
+    private let dictation = Dictation()
+    private var voiceOn = false
+    private var voiceFixed = ""
+    private var voiceNeedsSpace = false
+    private var voiceMidSentence = false
+    private var voiceMessage: String?
+
     // MARK: - Vòng đời
 
     override func viewDidLoad() {
@@ -94,6 +101,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
             kb.topAnchor.constraint(equalTo: view.topAnchor),
             kb.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        dictation.onState = { [weak self] state in
+            self?.refreshUI()
+            if state == .idle { self?.scheduleSuggestions() }
+        }
+        dictation.onText = { [weak self] in self?.showVoice($0) }
+        dictation.onProblem = { [weak self] in self?.showVoiceMessage($0.message) }
         kb.nextKeyboardButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         keyboard = kb
         let h = view.heightAnchor.constraint(equalToConstant: kb.preferredHeight(traits: traitCollection))
@@ -125,6 +138,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
 
     override func viewWillDisappear(_ animated: Bool) {
+        dictation.cancel()
+        voiceMessage = nil
         endComposition()
         keyboard.reset()
         fieldType = nil
@@ -165,6 +180,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private func cursorMaybeMoved() {
         guard ProcessInfo.processInfo.systemUptime - lastOwnEdit > 0.3 else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        if dictation.state != .idle {
+            guard !shown.isEmpty, !before.hasSuffix(shown), before.isEmpty || !shown.hasSuffix(before) else { return }
+            dictation.cancel()
+        }
         // không có chữ đang soạn trong ô (đang gõ tiếng Anh, hoặc vừa tự đổi xong) thì lõi vẫn nhớ từ tiếng Anh đang
         // gõ và lần hoàn tác bằng Backspace: con trỏ đã dời thì bỏ, không sẽ sửa nhầm chữ ở chỗ mới
         if shown.isEmpty ? composer?.isComposingChinese() == false : !before.hasSuffix(shown) {
@@ -209,6 +228,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     private func applyPrefs() {
         keyboard.keyPopup = Prefs.bool(Prefs.keyPopup)
+        voiceOn = Prefs.bool(Prefs.voice)
         vietnameseBar = Prefs.bool(Prefs.vietnameseBar)
         suggestOn = vietnameseBar && Prefs.bool(Prefs.suggestions)
         autoCorrectOn = Prefs.bool(Prefs.autoCorrect)
@@ -263,10 +283,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     func keyboardToggleMode() {
         guard !passthrough, let c = composer else { return }
+        stopVoiceForKey()
         setMode(c.mode() == .chinese ? latin : .chinese)
     }
 
     func keyboardMoveCursor(_ delta: Int) {
+        stopVoiceForKey()
         endComposition()
         markOwnEdit()
         textDocumentProxy.adjustTextPosition(byCharacterOffset: delta)
@@ -286,6 +308,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
 
     func keyboardDidType(_ key: KeyInput) {
+        stopVoiceForKey()
         syncWithField()
         markOwnEdit()
         guard let c = composer, !passthrough else {
@@ -446,6 +469,53 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         markOwnEdit()
         applyChinese(nil, c.selectCandidate(index: UInt32(index)))
         refreshUI()
+    }
+
+    func keyboardToggleVoice() {
+        keyboardWillPress()
+        guard dictation.state == .idle, let c = composer, !passthrough else { return dictation.stop() }
+        voiceMessage = nil
+        endComposition()
+        let chinese = c.mode() == .chinese
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        voiceFixed = ""
+        voiceNeedsSpace = !chinese && before.last.map { !$0.isWhitespace && !"([{\"'“‘/@#".contains($0) } ?? false
+        voiceMidSentence = !chinese && !Self.atSentenceStart(voiceNeedsSpace ? before + " " : before)
+        let language = chinese ? (Prefs.bool(Prefs.traditional) ? "zh-Hant" : "zh-Hans") : "vi"
+        dictation.start(language: language, in: view, fullAccess: hasFullAccess)
+    }
+
+    private func stopVoiceForKey() {
+        guard dictation.state != .idle else { return }
+        dictation.cancel()
+        finishComposing()
+    }
+
+    private func showVoice(_ text: SpeechText) {
+        var fixed = text.fixed, open = text.open
+        if fixed.isEmpty { open = lead(open) } else { fixed = lead(fixed) }
+        guard fixed.hasPrefix(voiceFixed) || voiceFixed.isEmpty else { return }
+        markOwnEdit()
+        setComposing(fixed.dropFirst(voiceFixed.count) + open)
+        voiceFixed = fixed
+        shown = open
+        updateShift()
+    }
+
+    private func lead(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        let start = voiceMidSentence ? first.lowercased() + text.dropFirst() : text
+        return voiceNeedsSpace ? " " + start : start
+    }
+
+    private func showVoiceMessage(_ text: String) {
+        voiceMessage = text
+        refreshUI()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.voiceMessage == text else { return }
+            self.voiceMessage = nil
+            self.refreshUI()
+        }
     }
 
     func keyboardDismiss() {
@@ -611,12 +681,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         let c = composer
         kb.mode = passthrough || c == nil ? .english : c!.mode()
         // thanh gợi ý: luôn có khi gõ tiếng Trung, khi gõ Việt · Anh thì theo cài đặt; ô mật khẩu / số thì không
-        let showsBar = !passthrough && (kb.mode == .chinese || vietnameseBar)
+        let showsBar = !passthrough && (kb.mode == .chinese || vietnameseBar || voiceOn)
         if kb.showsBar != showsBar {
             kb.showsBar = showsBar
             heightConstraint?.constant = kb.preferredHeight(traits: traitCollection)
         }
-        if let c, !passthrough, c.isComposingChinese() {
+        let composing = c?.isComposingChinese() == true
+        kb.bar.mic = !voiceOn || passthrough || composing ? .hidden : dictation.state == .idle ? .ready : .listening
+        if dictation.state != .idle {
+            kb.bar.content = .message(dictation.state == .starting ? "Starting…" : dictation.state == .listening ? "Listening…" : "Finishing…")
+        } else if let voiceMessage {
+            kb.bar.content = .message(voiceMessage)
+        } else if let c, !passthrough, c.isComposingChinese() {
             kb.bar.content = .chinese(preedit: c.preedit(), candidates: c.candidates().prefix(60).map(\.text))
         } else if let c, !passthrough, c.mode() == .vietnamese, !c.currentWord().isEmpty, c.currentKeys() != c.currentWord() {
             kb.bar.content = .vietnamese(keys: c.currentKeys(), word: c.currentWord())

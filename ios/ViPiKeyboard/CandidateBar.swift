@@ -11,14 +11,20 @@ final class CandidateBar: UIView {
         case punctuation([String])
         /// gõ Việt · Anh: từ đã gõ (trong ngoặc kép), chữ dấu cách sẽ đưa vào, cách hoàn thành từ, hoặc từ tiếp theo
         case suggestions([SuggestCell])
+        case message(String)
     }
 
     var onPick: ((Int) -> Void)?
     var onSuggestion: ((Int) -> Void)?
     var onPunctuation: ((String) -> Void)?
     var onWord: ((Int) -> Void)?
+    var onMic: (() -> Void)?
+    enum Mic { case hidden, ready, listening }
+    var mic = Mic.hidden { didSet { if mic != oldValue { showMic() } } }
     var content: Content = .empty { didSet { if content != oldValue { reload() } } }
 
+    private static let micWidth: CGFloat = 48
+    private lazy var micButton = UIButton(configuration: .plain(), primaryAction: UIAction { [weak self] _ in self?.onMic?() })
     private let preedit = UILabel()
     private let scroll = UIScrollView()
     private let stack = UIStackView()
@@ -46,6 +52,17 @@ final class CandidateBar: UIView {
         stack.spacing = 2
         stack.alignment = .fill
         scroll.addSubview(stack)
+        micButton.isHidden = true
+        addSubview(micButton)
+    }
+
+    private func showMic() {
+        micButton.isHidden = mic == .hidden
+        micButton.configuration?.image = UIImage(systemName: mic == .listening ? "stop.circle.fill" : "mic",
+                                                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
+        micButton.configuration?.baseForegroundColor = mic == .listening ? .systemRed : .secondaryLabel
+        micButton.accessibilityLabel = mic == .listening ? "Stop voice typing" : "Voice typing"
+        setNeedsLayout()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -53,13 +70,15 @@ final class CandidateBar: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = bounds.height
+        let right = mic == .hidden ? bounds.width : bounds.width - Self.micWidth
+        micButton.frame = CGRect(x: right, y: 0, width: Self.micWidth, height: h)
         if case .chinese(let p, _) = content, !p.isEmpty {
             let w = min(preedit.intrinsicContentSize.width, bounds.width * 0.3)
             preedit.frame = CGRect(x: 10, y: 0, width: w, height: h)
-            scroll.frame = CGRect(x: preedit.frame.maxX + 6, y: 0, width: bounds.width - preedit.frame.maxX - 6, height: h)
+            scroll.frame = CGRect(x: preedit.frame.maxX + 6, y: 0, width: right - preedit.frame.maxX - 6, height: h)
         } else {
             preedit.frame = .zero
-            scroll.frame = bounds
+            scroll.frame = CGRect(x: 0, y: 0, width: right, height: h)
         }
         // bề rộng hàng = tổng bề rộng từng nút; ứng viên chữ Hán lấy đúng bề rộng đã đặt: systemLayoutSizeFitting của nút
         // dùng lại còn trả bề rộng chữ cũ, hàng hẹp hơn tổng ràng buộc, nút bị ép và 你好 xuống hai dòng (máy thật)
@@ -123,6 +142,15 @@ final class CandidateBar: UIView {
                 if c.quoted { b.configuration?.baseForegroundColor = .secondaryLabel }
                 stack.addArrangedSubview(b)
             }
+        case .message(let text):
+            preedit.text = nil
+            stack.distribution = .fill
+            let label = UILabel()
+            label.attributedText = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: 15)])
+            label.textColor = .secondaryLabel
+            label.textAlignment = .center
+            label.adjustsFontSizeToFitWidth = true
+            stack.addArrangedSubview(label)
         case .punctuation(let marks):
             preedit.text = nil
             stack.distribution = .fill
@@ -159,7 +187,7 @@ private extension CandidateBar.Content {
     /// các ô chia đều cả bề ngang thanh
     var fillsBar: Bool {
         switch self {
-        case .vietnamese, .suggestions: return true
+        case .vietnamese, .suggestions, .message: return true
         default: return false
         }
     }

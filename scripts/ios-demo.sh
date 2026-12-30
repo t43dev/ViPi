@@ -35,8 +35,7 @@ security list-keychains -d user -s "$KC" $OLD_KCS
 ID=$(security find-identity -v -p codesigning "$KC" | awk 'NR==1{print $2}')
 cd ~/vipi-ios
 [ -f ios/Core/ViPiCoreFFI.swift ] || scripts/apple-core.sh ios >/dev/null
-mkdir -p ios/Suggest && cp -n ~/vipi-suggest-cache/*.bin ios/Suggest/ 2>/dev/null || true
-scripts/ios-suggest-models.sh
+VIPI_MODEL_CACHE=~/vipi-suggest-cache scripts/ios-models.sh
 cd ios && xcodegen generate --quiet
 LOG=build/demo-build.log; mkdir -p build
 # bản Release như TestFlight (build 14), build không ký rồi ký tay bằng chứng chỉ development

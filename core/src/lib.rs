@@ -10,7 +10,11 @@ pub mod autoswitch;
 pub mod bigram;
 pub mod composer;
 pub mod convert;
+#[cfg(all(feature = "speech", target_vendor = "apple"))]
+mod pages;
 pub mod pinyin;
+#[cfg(feature = "speech")]
+pub mod speech;
 pub mod suggest;
 pub mod table;
 pub mod telex;

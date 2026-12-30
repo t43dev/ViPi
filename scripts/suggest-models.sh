@@ -2,7 +2,7 @@
 # Mô hình gợi ý từ (đếm từ và mạng dự đoán từ tiếp theo, tiếng Anh và tiếng Việt), lấy từ Vikey
 # (github.com/tonyminibot/Vikey, GPL-3.0) ở đúng một commit, kiểm tra SHA-256. 65 MB nên không lưu trong git.
 #   scripts/suggest-models.sh [thư mục]    mặc định build/suggest (lõi Rust: VIPI_SUGGEST_MODELS, cargo test)
-# scripts/ios-suggest-models.sh gọi script này với ios/Suggest cho bản iOS.
+# scripts/ios-models.sh gọi script này với ios/Suggest cho bản iOS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DIR=${1:-build/suggest}

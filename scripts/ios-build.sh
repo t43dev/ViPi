@@ -13,7 +13,7 @@ if [ "${1:-}" = "--core" ] || [ ! -f "$stamp" ] || [ -n "$(find core/src core/Ca
   scripts/apple-core.sh ios
 fi
 
-scripts/ios-suggest-models.sh
+scripts/ios-models.sh
 cd ios
 xcodegen generate --quiet
 LOG=build/xcodebuild.log

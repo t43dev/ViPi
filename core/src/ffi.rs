@@ -508,6 +508,43 @@ impl ViPiSuggest {
     }
 }
 
+#[cfg(feature = "speech")]
+#[derive(uniffi::Record, Clone, PartialEq, Eq, Debug)]
+pub struct SpeechText {
+    pub fixed: String,
+    pub open: String,
+}
+
+#[cfg(feature = "speech")]
+#[derive(uniffi::Object)]
+pub struct ViPiSpeech {
+    inner: crate::speech::Recognizer,
+}
+
+#[cfg(feature = "speech")]
+#[uniffi::export]
+impl ViPiSpeech {
+    #[uniffi::constructor]
+    pub fn new(model: String, vad: String, language: String) -> Result<Arc<Self>, CoreError> {
+        crate::speech::Recognizer::open(model.into(), vad.into(), &language)
+            .map(|inner| Arc::new(ViPiSpeech { inner }))
+            .map_err(CoreError::BadFormat)
+    }
+
+    pub fn push(&self, samples: Vec<f32>) -> SpeechText {
+        let heard = self.inner.push(samples);
+        SpeechText { fixed: heard.fixed, open: heard.open }
+    }
+
+    pub fn finish(&self) -> String {
+        self.inner.finish()
+    }
+
+    pub fn cancel(&self) {
+        self.inner.cancel()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
