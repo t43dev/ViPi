@@ -2,6 +2,11 @@
 
 What changed in each ViPi release. Download the latest from [Releases](../../releases/latest).
 
+## Unreleased
+
+### Changed
+- **iPhone and iPad: voice typing leaves out the closing full stop in search and address fields.**
+
 ## iPhone and iPad 0.1.5 · 2027-01-01
 
 ### Added

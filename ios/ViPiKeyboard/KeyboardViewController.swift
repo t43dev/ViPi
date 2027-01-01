@@ -491,9 +491,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         finishComposing()
     }
 
+    private static let fullStops: Set<Character> = [".", "。"]
+
     private func showVoice(_ text: SpeechText) {
         var fixed = text.fixed, open = text.open
         if fixed.isEmpty { open = lead(open) } else { fixed = lead(fixed) }
+        if enterSubmitsSearch || fieldType == .webSearch || fieldType == .URL {
+            if let stop = fixed.last, Self.fullStops.contains(stop) { open = "\(fixed.removeLast())\(open)" }
+            if let stop = open.last, Self.fullStops.contains(stop) { open.removeLast() }
+        }
         guard fixed.hasPrefix(voiceFixed) || voiceFixed.isEmpty else { return }
         markOwnEdit()
         setComposing(fixed.dropFirst(voiceFixed.count) + open)

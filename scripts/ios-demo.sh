@@ -6,7 +6,7 @@
 #   scripts/ios-demo.sh Voice <wav>:<giây> ... gõ bằng giọng nói: Mac phát từng file qua loa (16 bit PCM, tên zh* là tiếng Trung), in chữ và bộ nhớ còn trống.
 #                                             VOLUME=60; READY=1 bỏ bước bật quyền; VIPI_MIC, VIPI_MODE, VIPI_GLOBE: toạ độ nút (mặc định iPhone Air)
 #   scripts/ios-demo.sh VoiceCases fl0.wav:0 ... các tình huống (CASES=key,continue,quiet,leave,search,turn,access): gõ phím khi đang nói, nói tiếp,
-#                                             im lặng, rời app, ô tìm của Settings, xoay ngang; cần fl0 fl1 fl2 fl3 fl5; ảnh ở ios/build/voice-shots trên Mac
+#                                             im lặng, rời app, ô tìm của Settings, xoay ngang; cần fl0 fl1 fl2 fl3 fl5 và two (hai câu, dưới 23 giây); ảnh ở ios/build/voice-shots trên Mac
 #   scripts/ios-demo.sh pull <file.mp4>       lấy video mới nhất trong DCIM về HQ-01
 # Cần: .env có MAC, SSH_KEY, APPLE_ENV, DEVICE (UDID máy thật); máy bật Developer Mode, mở khoá.
 set -euo pipefail
