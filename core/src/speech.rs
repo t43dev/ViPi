@@ -8,6 +8,26 @@ use tinyasr::{Event, Models, Options, Session, Word};
 const LOAN_WORDS: &str = include_str!("speech-words.txt");
 const LOAN_WORD_SCORE: f32 = 1.0;
 
+const LEVEL: f32 = 0.9;
+const FIRST_PEAK: f32 = 0.02;
+const QUIETEST_PEAK: f32 = 0.002;
+const PEAK_MEMORY: f32 = 3.0 * 16000.0;
+
+struct Leveler {
+    peak: f32,
+}
+
+impl Leveler {
+    fn apply(&mut self, samples: &mut [f32]) {
+        for block in samples.chunks_mut(640) {
+            let loudest = block.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            self.peak = (self.peak * (-(block.len() as f32) / PEAK_MEMORY).exp()).max(loudest).max(QUIETEST_PEAK);
+            let gain = (LEVEL / self.peak).max(1.0);
+            block.iter_mut().for_each(|x| *x *= gain);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Heard {
     pub fixed: String,
@@ -80,9 +100,11 @@ fn utterance(models: &Models, language: &str, inbox: &Receiver<Job>) -> bool {
         session.set_context_phrases(&words, LOAN_WORD_SCORE);
     }
     let mut heard = Heard::default();
+    let mut leveler = Leveler { peak: FIRST_PEAK };
     loop {
         match inbox.recv() {
-            Ok(Job::Push(samples, reply)) => {
+            Ok(Job::Push(mut samples, reply)) => {
+                leveler.apply(&mut samples);
                 heard.take(session.push(&samples));
                 let _ = reply.send(heard.clone());
             }

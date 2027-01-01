@@ -41,6 +41,27 @@ fn silence_gives_no_text_and_sessions_restart() {
 }
 
 #[test]
+fn room_noise_gives_no_text() {
+    let Some(dir) = models_dir() else { return };
+    for (language, model) in LANGUAGES {
+        let r = open(&dir, model, language);
+        for loudness in [0.0003, 0.003, 0.03] {
+            let mut seed = 1u32;
+            for _ in 0..100 {
+                let noise = (0..1600)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        (seed as f32 / u32::MAX as f32 - 0.5) * 2.0 * loudness
+                    })
+                    .collect();
+                r.push(noise);
+            }
+            assert_eq!(r.finish(), "", "{language} {loudness}");
+        }
+    }
+}
+
+#[test]
 fn a_bad_model_or_language_is_an_error() {
     let Some(dir) = models_dir() else { return };
     assert!(Recognizer::open(dir.join("missing.tzf"), dir.join("silero_vad.onnx"), "vi").is_err());
