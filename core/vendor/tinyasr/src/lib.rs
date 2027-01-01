@@ -257,8 +257,8 @@ pub struct Options {
     /// slow device; without a clock their time is estimated as `decode_rtf` x the audio.
     pub clock: Option<Box<dyn Fn() -> f64>>,
     pub decode_rtf: f32,
-    /// Beam width of the full-context pass (re-decodes of the open sentence); 1: greedy (fastest). Streaming text is
-    /// always greedy.
+    /// Beam width of the full-context pass (re-decodes of the open sentence); 1: greedy (fastest; with context phrases
+    /// set, a beam of 2 runs too, since greedy can't use them). Streaming text is always greedy.
     pub beam: usize,
     /// Save CPU in live sessions (for low/mid-range devices): run the end-of-turn head once per pause on a shorter
     /// window, count its time against the re-decode budget, and space out periodic re-decodes.

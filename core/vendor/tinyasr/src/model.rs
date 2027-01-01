@@ -1239,6 +1239,17 @@ impl Lstm {
     }
 }
 
+/// The decoder context before the first token: a zero row, as training pads it (`F.pad`).
+const NO_TOKEN: u32 = u32::MAX;
+
+fn start_context(context: usize) -> Vec<u32> {
+    let mut ctx = vec![NO_TOKEN; context];
+    if context > 0 {
+        ctx[context - 1] = 0;
+    }
+    ctx
+}
+
 /// The decoder's token embeddings (vocabulary x d): f32, or int8 rows with one scale each (as in the file).
 enum Emb {
     F32(Vec<f32>, usize),
@@ -1258,6 +1269,13 @@ impl Emb {
 
     /// Writes the embedding of token `id` into `out[..d]`.
     fn row_into(&self, id: u32, out: &mut [f32]) {
+        if id == NO_TOKEN {
+            let d = match self {
+                Emb::F32(_, d) | Emb::I8 { d, .. } => *d,
+            };
+            out[..d].fill(0.0);
+            return;
+        }
         let id = id as usize;
         match self {
             Emb::F32(v, d) => out[..*d].copy_from_slice(&v[id * d..(id + 1) * d]),
@@ -1344,6 +1362,7 @@ pub struct Model {
     pub left: usize,
     pub chunk: usize,
     pub pieces: Vec<String>,
+    blocks: (u32, u32), // token ids: how many are shared by all languages, then how many each language has of its own
     /// The languages, in the model's order (its lang_embed rows and output blocks).
     pub langs: Vec<LangInfo>,
     /// VAD speech hysteresis thresholds: speech starts above `vad_on` and ends at or below `vad_off` (TZF7: "vad_on" /
@@ -1785,6 +1804,7 @@ impl Model {
             left,
             chunk,
             pieces: core::mem::take(&mut w.pieces),
+            blocks: (shared, size),
             langs,
             vad_on,
             vad_off,
@@ -2123,14 +2143,21 @@ impl Model {
 
     /// Build a per-language context biasing graph from raw prioritized text sources `(text, weight)`.
     pub fn build_context(&self, lang: usize, sources: &[(&str, f32)], score: f32) -> Option<crate::context::ContextGraph> {
-        let (_, ids) = self.joiner.out.get(lang)?;
-        crate::context::ContextGraph::from_sources(&self.pieces, ids, sources, score)
+        crate::context::ContextGraph::from_sources(&self.pieces, &self.spelling(lang)?, sources, score)
     }
 
     /// Build a per-language context biasing graph from explicit hotword phrases.
     pub fn build_context_phrases(&self, lang: usize, phrases: &[&str], score: f32) -> Option<crate::context::ContextGraph> {
+        crate::context::ContextGraph::from_phrases(&self.pieces, &self.spelling(lang)?, phrases, score)
+    }
+
+    /// The token ids a language spells words in: its own block (with the shared one), and all it may write for what that
+    /// cannot (a Latin word in Russian). Spanish has most English pieces twice and never writes the English block's.
+    fn spelling(&self, lang: usize) -> Option<[Vec<u32>; 2]> {
         let (_, ids) = self.joiner.out.get(lang)?;
-        crate::context::ContextGraph::from_phrases(&self.pieces, ids, phrases, score)
+        let (shared, size) = self.blocks;
+        let own = ids.iter().copied().filter(|&id| id < shared || id >= shared + lang as u32 * size).collect();
+        Some([own, ids.clone()])
     }
 
     /// modified_beam_search (icefall beam_search.py): per frame, every hypothesis is extended by its log-softmax over the
@@ -2424,7 +2451,8 @@ impl Model {
         Some(self.encode_full(&feats, t, lang))
     }
 
-    /// The decoding of an encoder output (`te` frames): beam search, or greedy for `beam` 1.
+    /// The decoding of an encoder output (`te` frames): beam search, or greedy for `beam` 1 (with `ctx`, a beam of 2
+    /// checked against greedy).
     pub fn search(&self, enc: &[f32], te: usize, lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>) -> Vec<Token> {
         let search = || {
             if beam > 1 {
@@ -2441,7 +2469,12 @@ impl Model {
                 return Model::best(&hyps);
             }
             let mut dec = Decoding::new(self, lang);
-            self.greedy(enc, te, lang, &mut dec, 0)
+            let greedy = self.greedy(enc, te, lang, &mut dec, 0);
+            if ctx.is_none() {
+                return greedy;
+            }
+            // greedy keeps one hypothesis, so a phrase can't win over it: the narrowest beam looks for the phrases
+            keep_hinted(greedy, self.search(enc, te, lang, 2, false, ctx))
         };
         if serial_dec { crate::par::serial(search) } else { search() }
     }
@@ -2499,6 +2532,12 @@ impl Model {
 
 }
 
+/// For `beam` 1 with context phrases: the beam's result, or greedy's if the beam lost most of the text (on fast speech
+/// it can prefer blanks).
+fn keep_hinted(greedy: Vec<Token>, hinted: Vec<Token>) -> Vec<Token> {
+    if hinted.len() * 2 < greedy.len() { greedy } else { hinted }
+}
+
 /// Decoder context (last `context` tokens) and its projected output.
 #[derive(Clone)]
 pub struct Decoding {
@@ -2513,7 +2552,7 @@ pub struct Decoding {
 
 impl Decoding {
     fn new(m: &Model, lang: usize) -> Decoding {
-        let ctx = vec![0; m.context];
+        let ctx = start_context(m.context);
         let n = m.lstm.as_ref().map_or(0, |l| l.hidden);
         let (mut h, mut c) = (vec![0.0; n], vec![0.0; n]);
         if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
@@ -2641,7 +2680,7 @@ impl<'m> Stream<'m> {
         if let Some(z) = &m.zap {
             // Sliding causal chunked window for Zapformer live streaming (memory-bounded to ~left_context + chunk)
             let step = 2 * m.chunk;
-            let max_f = 2 * (m.left + m.chunk) + 16;
+            let max_f = 2 * (m.left + m.chunk) + 13; // whole chunks + the 13 frames the front end looks ahead
             if self.zap_feats.is_empty() {
                 self.zap_feats.extend_from_slice(&feats[..win * BINS]);
             } else {
@@ -2655,17 +2694,15 @@ impl<'m> Stream<'m> {
             let nf = self.zap_feats.len() / BINS;
             let (enc, te) = z.encode(&self.zap_feats, nf, &m.lang_vec[self.lang], m.chunk, m.left);
             let out_step = (m.chunk / 2).max(1);
-            let take = out_step.min(te);
-            if take == 0 {
+            let Some((start, end)) = zap_chunk_slice(te, out_step) else {
                 return Vec::new();
-            }
-            let off = (te - take) * z.enc_dim;
-            let slice = &enc[off..te * z.enc_dim];
+            };
+            let slice = &enc[start * z.enc_dim..end * z.enc_dim];
             if self.keep_enc {
                 self.enc.extend_from_slice(slice);
             }
             let frame0 = (self.chunks * out_step) as u32;
-            return m.greedy(slice, take, self.lang, &mut self.dec, frame0);
+            return m.greedy(slice, end - start, self.lang, &mut self.dec, frame0);
         }
         let Some(emb) = &m.embed else {
             return Vec::new();
@@ -2712,12 +2749,35 @@ fn vad_thresholds(text: &BTreeMap<String, String>) -> R<(f32, f32)> {
     Ok((vad_on, vad_off))
 }
 
+/// Output frame range `(start, end)` for a Zapformer live chunk, omitting the 2 trailing frames that belong
+/// to the next, unfinished chunk.
+fn zap_chunk_slice(te: usize, out_step: usize) -> Option<(usize, usize)> {
+    let take = out_step.min(te);
+    if take == 0 {
+        return None;
+    }
+    let end = te.saturating_sub(2).max(take);
+    Some((end - take, end))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs.iter().map(|&(k, v)| (k.into(), v.into())).collect()
+    }
+
+    #[test]
+    fn hinted_beam_falls_back_to_greedy() {
+        let toks = |n: u32| (0..n).map(|id| Token { id, frame: id, logp: 0.0 }).collect::<Vec<_>>();
+        let kept = |greedy, hinted| keep_hinted(toks(greedy), toks(hinted)).len();
+        assert_eq!(kept(10, 8), 8); // a listed name in fewer tokens
+        assert_eq!(kept(10, 12), 12);
+        assert_eq!(kept(10, 5), 5);
+        assert_eq!(kept(10, 4), 10); // text lost
+        assert_eq!(kept(10, 0), 10);
+        assert_eq!(kept(0, 0), 0);
     }
 
     #[test]
@@ -2762,5 +2822,34 @@ mod tests {
         bad.extend_from_slice(&0u32.to_le_bytes()); // tensors
         bad.extend_from_slice(&0u32.to_le_bytes()); // pieces
         assert!(Model::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn zap_chunk_slice_omits_two_unfinished_trailing_frames() {
+        assert_eq!(zap_chunk_slice(0, 8), None);
+        assert_eq!(zap_chunk_slice(1, 8), Some((0, 1)));
+        assert_eq!(zap_chunk_slice(2, 8), Some((0, 2)));
+        assert_eq!(zap_chunk_slice(10, 8), Some((0, 8)));
+        assert_eq!(zap_chunk_slice(18, 8), Some((8, 16)));
+    }
+
+    #[test]
+    fn start_context_pads_leading_slots_with_zero_embedding() {
+        assert_eq!(start_context(0), Vec::<u32>::new());
+        assert_eq!(start_context(1), vec![0]);
+        assert_eq!(start_context(2), vec![NO_TOKEN, 0]);
+        assert_eq!(start_context(3), vec![NO_TOKEN, NO_TOKEN, 0]);
+
+        let f32_emb = Emb::F32(vec![1.0, 2.0, 3.0, 4.0], 2);
+        let mut out = vec![9.0, 9.0, 9.0];
+        f32_emb.row_into(NO_TOKEN, &mut out);
+        assert_eq!(out, vec![0.0, 0.0, 9.0]);
+        assert_eq!(f32_emb.row(0), vec![1.0, 2.0]);
+
+        let i8_emb = Emb::I8 { q: vec![2, -4, 6, 8], s: vec![0.5, 1.0], d: 2 };
+        let mut out = vec![7.0, 7.0];
+        i8_emb.row_into(NO_TOKEN, &mut out);
+        assert_eq!(out, vec![0.0, 0.0]);
+        assert_eq!(i8_emb.row(0), vec![1.0, -2.0]);
     }
 }

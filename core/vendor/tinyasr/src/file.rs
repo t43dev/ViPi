@@ -53,7 +53,8 @@ impl<'m> Transcription<'m> {
     /// at end-of-audio, and pull decoded pieces via [`Iterator::next`].
     /// `lang`: the one language to recognize in, as for [`crate::Session::new`] (a list is an error: choose with
     /// [`crate::lid::Model::detect`] first).
-    /// `beam`: beam width of the decoding ([`crate::DEFAULT_BEAM`]; 1: greedy, fastest).
+    /// `beam`: beam width of the decoding ([`crate::DEFAULT_BEAM`]; 1: greedy, fastest; with context phrases set, a beam
+    /// of 2 runs too, since greedy can't use them).
     pub fn new(m: &'m Models, lang: &str, beam: usize) -> Result<Transcription<'m>, String> {
         let lang = m.one_lang(lang)?;
         Ok(Transcription {

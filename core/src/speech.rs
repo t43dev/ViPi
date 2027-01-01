@@ -5,6 +5,9 @@ use std::time::Instant;
 
 use tinyasr::{Event, Models, Options, Session, Word};
 
+const LOAN_WORDS: &str = include_str!("speech-words.txt");
+const LOAN_WORD_SCORE: f32 = 1.0;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Heard {
     pub fixed: String,
@@ -72,6 +75,10 @@ fn options() -> Options {
 
 fn utterance(models: &Models, language: &str, inbox: &Receiver<Job>) -> bool {
     let Ok(mut session) = Session::new(models, language, options()) else { return false };
+    if language == "vi" {
+        let words: Vec<&str> = LOAN_WORDS.lines().collect();
+        session.set_context_phrases(&words, LOAN_WORD_SCORE);
+    }
     let mut heard = Heard::default();
     loop {
         match inbox.recv() {

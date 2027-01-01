@@ -2,10 +2,12 @@
 
 What changed in each ViPi release. Download the latest from [Releases](../../releases/latest).
 
-## Unreleased
+## iPhone and iPad 0.1.5 · 2027-01-01
 
 ### Added
 - **iPhone and iPad: voice typing.** Turn it on in ViPi, then tap the microphone above the keys and speak: Vietnamese while typing Vietnamese and English, Chinese while typing Chinese. The text appears as you talk, without leaving the app you are in. It runs on the device (speech recognition from [TinyASR](https://github.com/dkaraush/tinyasr)) and needs Full Access and the microphone.
+  - English words inside Vietnamese speech (deploy, server, budget, iPhone) are expected and spelled as English.
+  - The last words are in place almost as soon as you tap stop.
 
 ## 0.5.10 · 2026-12-28
 

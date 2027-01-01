@@ -89,9 +89,10 @@ final class Dictation {
     }
 
     private func finish(_ listener: Listener) {
+        let stopped = CACurrentMediaTime()
         listener.finish { [weak self] text in
             guard let self, self.listener === listener else { return }
-            Self.log.notice("end: lowest \(self.lowest >> 20) MB available")
+            Self.log.notice("end: \(Int((CACurrentMediaTime() - stopped) * 1000)) ms, lowest \(self.lowest >> 20) MB available")
             self.onText?(SpeechText(fixed: text, open: ""))
             self.listener = nil
             self.state = .idle

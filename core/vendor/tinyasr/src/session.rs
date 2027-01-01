@@ -202,10 +202,13 @@ impl<'m> Session<'m> {
             self.frame(&rest);
         }
         self.finished = true;
-        if !self.skip_stream {
+        // The final pass uses the session audio. Only tests collecting encoder frames need the padded stream tail.
+        if !self.skip_stream && self.stream.keep_enc {
             self.stream.finish();
         }
-        self.redecode(true);
+        if self.full_dirty {
+            self.redecode(true);
+        }
         self.close_last();
         self.commit(true);
         self.stoks.clear();
@@ -291,8 +294,9 @@ impl<'m> Session<'m> {
         // stream words after the last word the re-decode wrote (not after the audio it saw: if it wrote nothing for
         // the end, the stream's words stay)
         let o0 = self.open0 as f64 / SR as f64;
-        let after = self.open.last().map_or(o0, |w| w.te + 0.04);
-        let mut tw: Vec<W> = self.stream_words().into_iter().filter(|w| w.t >= after && w.t >= o0).collect();
+        let after = self.open.last().map(|w| w.te + 0.04);
+        let mode = self.m.asr.langs[self.lang].units;
+        let mut tw = display_tail(self.stream_words(), mode, o0, after);
         // the full pass times a word earlier than the stream: the stream's copy of the re-decode's last words (or
         // a partial word piece like "дума" after "думаешь?") can pass the time filter and show twice. Stream words
         // that repeat or prefix-match the last open (or just-frozen) words within 0.8 s go
@@ -361,9 +365,10 @@ impl<'m> Session<'m> {
         }
         let t0 = self.now();
         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
-        // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
-        let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
-        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
+        // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1) without context biasing (it needs a beam),
+        // while sentence-end / finish use opt.beam
+        let (beam, ctx) = if self.opt.low_cpu && !final_pass { (1, None) } else { (self.opt.beam, self.ctx_graph.as_ref()) };
+        let tk = self.m.asr.full(&x, self.lang, beam, true, ctx);
         let secs = match (t0, self.now()) {
             (Some(a), Some(b)) => b - a,
             _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
@@ -383,7 +388,18 @@ impl<'m> Session<'m> {
         let prev = core::mem::take(&mut self.open);
         // the left context's own words are dropped
         let o0 = self.open0 as f64 / SR as f64 - 0.02;
-        let mut open: Vec<W> = all.into_iter().filter(|w| w.t >= o0).collect();
+        // With left context a re-decode can time the first word of the new sentence a little before the cut
+        // (issue #30: "Am" at 5.08 with o0 5.10). Keep words up to 250 ms before the cut, unless they are one
+        // of the last frozen words, which the re-decode legitimately re-times.
+        const KEEP_BEFORE_CUT: f64 = 0.25;
+        let mut open: Vec<W> = all
+            .into_iter()
+            .filter(|w| {
+                w.t >= o0
+                    || (w.t >= o0 - KEEP_BEFORE_CUT
+                        && !self.last_frozen.iter().any(|(_, f)| f == &norm(&w.w)))
+            })
+            .collect();
         // a re-decode never takes away words that two in a row wrote: if it wrote fewer words than the last one, those
         // before its first word stay. A word only one of them wrote goes: over the first moments of a sound the model
         // often guesses words nobody said, and the next re-decode, hearing more, writes others. One that writes nothing at
@@ -495,23 +511,11 @@ impl<'m> Session<'m> {
         self.freeze(self.open.len(), self.pos - FR, 0);
     }
 
-    /// End of audio with the last sentence open: if it ends with no mark or a plain full stop, the end-of-turn head
-    /// (on the turn with at least 0.24 s of silence after it, as it hears a pause) decides: the speaker had finished,
-    /// a full stop (kept, or added); they were cut off mid-thought, "..." (the model writes a full stop on cut-off
-    /// speech too: the audio it decodes ends in silence). ? ! and "..." stay. Without the head the text stays.
+    /// End of audio with the last sentence open: no mark or a cut-off mark becomes a full stop; ? ! and "..." stay.
     fn close_last(&mut self) {
         let lang = &self.m.asr.langs[self.lang];
-        if self.open.last().is_none_or(|w| !open_end(&w.w, lang)) {
-            return;
-        }
-        let eou_win = if self.opt.low_cpu { 10 * SR } else { 30 * SR };
-        let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
-        let mut turn = self.audio(from, self.pos).to_vec();
-        turn.resize(turn.len() + (PAD - self.quiet.min(PAD)) as usize * FR as usize, 0.0);
-        let Some(p) = self.m.eou(&turn, self.lang) else { return };
-        self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });
-        if let Some(last) = self.open.last_mut() {
-            last.w = close(&last.w, p > 0.5, &self.m.asr.langs[self.lang]);
+        if let Some(last) = self.open.last_mut().filter(|w| open_end(&w.w, lang)) {
+            last.w = close(&last.w, true, lang);
         }
     }
 
@@ -657,6 +661,27 @@ pub(crate) fn compress(fr: &[f32], v: &[bool], a: i64) -> (Vec<f32>, Vec<i64>) {
     (x, keep.into_iter().map(|k| a + k as i64).collect())
 }
 
+/// A Mandarin word can span a commit. Split only that word into timed units before
+/// filtering: a trailing comma belongs to the old character, an opening quote to the next.
+/// Once a full pass supplies open text, keep the original word filter to avoid
+/// repeating its last characters when the two passes disagree on timing.
+fn display_tail(ws: Vec<W>, mode: crate::model::Units, cut: f64, after: Option<f64>) -> Vec<W> {
+    let mut tail = Vec::new();
+    for w in ws {
+        if w.t >= cut && w.t >= after.unwrap_or(cut) {
+            tail.push(w);
+        } else if after.is_none() && mode == crate::model::Units::Char && w.t < cut && w.te >= cut {
+            let mut suffix = units(vec![w], mode).into_iter().filter(|u| u.t >= cut);
+            if let Some(mut first) = suffix.next() {
+                first.join = false;
+                tail.push(first);
+                tail.extend(suffix);
+            }
+        }
+    }
+    tail
+}
+
 /// Index j of the longest gap between word j and j + 1.
 pub(crate) fn longest_pause(ws: &[W]) -> Option<usize> {
     let mut best = None;
@@ -688,6 +713,30 @@ pub(crate) fn close(w: &str, finished: bool, lang: &crate::model::LangInfo) -> S
 mod tests {
     use super::*;
     use crate::model::LangInfo;
+
+    #[test]
+    fn mandarin_tail_across_commit() {
+        use crate::model::Units;
+        let pieces = ["旧", "，", "重", "点", "。"].map(String::from);
+        let tokens = [0, 1, 2, 3, 4].map(|id| Token { id, frame: 24 + id, logp: 0.0 });
+        let stream = |n| words(&pieces, &tokens[..n], 0.0);
+        assert!(display_tail(stream(2), Units::Char, 1.0, None).is_empty());
+        let tail = display_tail(stream(5), Units::Char, 1.0, None);
+        assert_eq!(tail.len(), 2);
+        assert_eq!((&*tail[0].w, tail[0].t, tail[0].join), ("重", 1.04, false));
+        assert_eq!((&*tail[1].w, tail[1].join), ("点。", true));
+        assert!(display_tail(stream(5), Units::Word, 1.0, None).is_empty());
+        assert!(display_tail(stream(5), Units::Char, 1.0, Some(1.08)).is_empty());
+    }
+
+    #[test]
+    fn mandarin_tail_preserves_opening_quote_and_internal_comma() {
+        let pieces = ["旧", "“重", "，", "点"].map(String::from);
+        let tokens = [0, 1, 2, 3].map(|id| Token { id, frame: 24 + id, logp: 0.0 });
+        let tail = display_tail(words(&pieces, &tokens, 0.0), crate::model::Units::Char, 1.0, None);
+        assert_eq!(tail[0].w, "“重，");
+        assert_eq!(tail[1].w, "点");
+    }
 
     /// The end-of-turn rules' marks: no mark or a plain full stop is closed ("..." or the full stop); ? ! "..." stay;
     /// Khmer is never closed.
