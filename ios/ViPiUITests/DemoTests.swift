@@ -17,9 +17,10 @@ final class DemoTests: XCTestCase {
     let notes = XCUIApplication(bundleIdentifier: "com.apple.mobilenotes")
 
     // iPhone 6,1": hàng phím (tâm), thanh gợi ý, 1 đơn vị = (393 − 2 × 3,7) / 10
-    let rowY: [Double] = [593, 647, 701, 755]
-    let barY = 548.0
-    let unit = (393 - 7.4) / 10
+    let wide = UIScreen.main.bounds.width >= 410 // iPhone Air
+    var rowY: [Double] { wide ? [639, 695, 751, 807] : [593, 647, 701, 755] }
+    var barY: Double { wide ? 593 : 548 }
+    var unit: Double { (wide ? 420 - 7.4 : 393 - 7.4) / 10 }
 
     func pause(_ s: Double) { usleep(UInt32(s * 1_000_000)) }
 
@@ -354,6 +355,137 @@ final class DemoTests: XCTestCase {
             if chinese { tap(mode[0], mode[1], in: vipi); pause(1) }
         }
         vipi.buttons["Clear"].tap()
+    }
+
+    func testVoiceCases() throws {
+        for app in [vipi, settings] { app.terminate() }
+        vipi.launchArguments = ["-clearButton"]
+        vipi.launch()
+        pause(2)
+        let field = vipi.descendants(matching: .any)["trial"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        pause(2)
+        if vipi.keyboards.firstMatch.exists { chooseViPi(in: vipi) }
+        let mic = (env["VIPI_MIC"] ?? "396,593").split(separator: ",").compactMap { Double($0) }
+        let wanted = (env["VIPI_CASES"] ?? "key,continue,quiet,leave,search,turn").split(separator: ",")
+        let text = { field.value as? String ?? "" }
+        func clear() { vipi.buttons["Clear"].tap(); pause(1) }
+        func speak(_ clip: String, _ seconds: Double, in app: XCUIApplication) {
+            tap(mic[0], mic[1], in: app)
+            pause(1.5)
+            print("VIPI_SPEAK=\(clip)")
+            pause(seconds)
+        }
+
+        if wanted.contains("key") {
+            clear()
+            speak("fl0", 6, in: vipi)
+            tap(3.7 + unit * 5, rowY[3], in: vipi)
+            pause(0.5)
+            let kept = text()
+            shot("key")
+            pause(5)
+            print("VIPI_CASE key: \(text() == kept && !kept.isEmpty ? "ok" : "BAD") |\(kept)|\(text())|")
+        }
+        if wanted.contains("continue") {
+            clear()
+            speak("fl1", 12, in: vipi)
+            tap(mic[0], mic[1], in: vipi)
+            pause(2)
+            let first = text()
+            for _ in 0..<2 { tap(388, rowY[2], in: vipi); pause(0.3) }
+            let cut = text()
+            speak("fl2", 10, in: vipi)
+            tap(mic[0], mic[1], in: vipi)
+            pause(2)
+            print("VIPI_CASE continue: |\(first)|\(cut)|\(text())|")
+        }
+        if wanted.contains("quiet") {
+            clear()
+            tap(mic[0], mic[1], in: vipi)
+            pause(5)
+            shot("quiet-5s")
+            pause(30)
+            shot("quiet-35s")
+            print("VIPI_CASE quiet: |\(text())|")
+        }
+        if wanted.contains("leave") {
+            clear()
+            speak("fl0", 6, in: vipi)
+            XCUIDevice.shared.press(.home)
+            pause(4)
+            vipi.activate()
+            pause(2)
+            shot("leave-back")
+            let kept = text()
+            if !field.hasFocus { field.tap(); pause(2) }
+            speak("fl3", 11, in: vipi)
+            tap(mic[0], mic[1], in: vipi)
+            pause(2)
+            shot("leave-again")
+            print("VIPI_CASE leave: |\(kept)|\(text())|")
+        }
+        if wanted.contains("search") {
+            settings.launch()
+            pause(2)
+            let search = settings.searchFields.firstMatch
+            if !search.exists { settings.swipeDown(); pause(1) }
+            XCTAssertTrue(search.waitForExistence(timeout: 5), settings.debugDescription)
+            search.tap()
+            pause(2)
+            if settings.keyboards.firstMatch.exists { chooseViPi(in: settings) }
+            shot("search")
+            speak("fl5", 12, in: settings)
+            tap(mic[0], mic[1], in: settings)
+            pause(2)
+            shot("search-done")
+            print("VIPI_CASE search: |\(search.value as? String ?? "")|")
+            settings.terminate()
+            vipi.activate()
+            pause(1)
+        }
+        if wanted.contains("access") {
+            fullAccess(false)
+            if vipi.buttons["Clear"].waitForExistence(timeout: 5) { clear() }
+            field.tap()
+            pause(2)
+            if vipi.keyboards.firstMatch.exists { chooseViPi(in: vipi) }
+            tap(mic[0], mic[1], in: vipi)
+            pause(1)
+            shot("no-access")
+            type("vieejt ", in: vipi)
+            print("VIPI_CASE access: |\(text())|")
+            fullAccess(true)
+        }
+        if wanted.contains("turn") {
+            if !field.hasFocus { field.tap(); pause(2) }
+            XCUIDevice.shared.orientation = .landscapeLeft
+            pause(2)
+            shot("turn")
+            XCUIDevice.shared.orientation = .portrait
+            pause(1)
+        }
+        vipi.activate()
+        pause(1)
+        if vipi.buttons["Clear"].isHittable { clear() }
+    }
+
+    func fullAccess(_ on: Bool) {
+        settings.terminate()
+        for _ in 0..<6 where !vipi.buttons["Open Settings"].isHittable { vipi.swipeDown(velocity: .fast) }
+        vipi.buttons["Open Settings"].tap()
+        let keyboards = settings.descendants(matching: .any)["Keyboards"].firstMatch
+        XCTAssertTrue(keyboards.waitForExistence(timeout: 20), settings.debugDescription)
+        keyboards.tap()
+        let toggle = settings.switches["Allow Full Access"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), settings.debugDescription)
+        if toggle.value as? String != (on ? "1" : "0") { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
+        pause(1)
+        for app in [settings, springboard] where app.alerts.buttons["Allow"].exists { app.alerts.buttons["Allow"].tap(); pause(1) }
+        print("VIPI_ACCESS=\(toggle.value ?? "")")
+        vipi.activate()
+        pause(2)
     }
 
     func allowVoice() {

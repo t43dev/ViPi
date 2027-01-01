@@ -5,6 +5,8 @@
 #   scripts/ios-demo.sh Chinese               gõ Pinyin trong ô thử, chụp thanh ứng viên (TEST_RUNNER_VIPI_WORDS, ảnh trong build/chinese.xcresult khi chạy với -resultBundlePath)
 #   scripts/ios-demo.sh Voice <wav>:<giây> ... gõ bằng giọng nói: Mac phát từng file qua loa (16 bit PCM, tên zh* là tiếng Trung), in chữ và bộ nhớ còn trống.
 #                                             VOLUME=60; READY=1 bỏ bước bật quyền; VIPI_MIC, VIPI_MODE, VIPI_GLOBE: toạ độ nút (mặc định iPhone Air)
+#   scripts/ios-demo.sh VoiceCases fl0.wav:0 ... các tình huống (CASES=key,continue,quiet,leave,search,turn,access): gõ phím khi đang nói, nói tiếp,
+#                                             im lặng, rời app, ô tìm của Settings, xoay ngang; cần fl0 fl1 fl2 fl3 fl5; ảnh ở ios/build/voice-shots trên Mac
 #   scripts/ios-demo.sh pull <file.mp4>       lấy video mới nhất trong DCIM về HQ-01
 # Cần: .env có MAC, SSH_KEY, APPLE_ENV, DEVICE (UDID máy thật); máy bật Developer Mode, mở khoá.
 set -euo pipefail
@@ -79,11 +81,11 @@ env ${REC:+TEST_RUNNER_VIPI_RECORD=1} xcodebuild test-without-building -xctestru
 [ "$T" != Demo ] && sed -n '/VIPI_DUMP/,$p' build/demo-$T.log > build/demo-dump.txt || true
 MAC
   ;;
-Voice)
-  shift; CLIPS=
+Voice|VoiceCases)
+  T=$1; shift; CLIPS=
   $SSH 'mkdir -p ~/vipi-voice'
   for c in "$@"; do (cd "$OLDPWD" && scp -q -i "$(realpath "$SSH_KEY")" "${c%:*}" "$MAC:vipi-voice/"); n=$(basename "${c%:*}" .wav); CLIPS+="$n:${c##*:} "; done
-  $SSH "DEV=$DEVICE VOLUME=${VOLUME:-60} CLIPS='$CLIPS' READY=${READY:-} MIC=${VIPI_MIC:-396,593} MODE=${VIPI_MODE:-86,807} GLOBE=${VIPI_GLOBE:-42,872} bash -s" <<'MAC'
+  $SSH "DEV=$DEVICE VOLUME=${VOLUME:-60} CLIPS='$CLIPS' READY=${READY:-} T=$T CASES=${CASES:-} MIC=${VIPI_MIC:-396,593} MODE=${VIPI_MODE:-86,807} GLOBE=${VIPI_GLOBE:-42,872} bash -s" <<'MAC'
 export PATH=/opt/homebrew/bin:$PATH
 cd ~/vipi-voice
 OLD=$(osascript -e 'output volume of (get volume settings)')
@@ -92,16 +94,19 @@ osascript -e "set volume output volume $VOLUME"
 ( idevicesyslog -u "$DEV" 2>/dev/null | grep --line-buffered -E 'ViPiKeyboard.*(MB available|capture:)' > voice.log ) &
 export TEST_RUNNER_VIPI_CLIPS="$CLIPS" TEST_RUNNER_VIPI_MIC=$MIC TEST_RUNNER_VIPI_MODE=$MODE TEST_RUNNER_VIPI_GLOBE=$GLOBE
 [ -n "$READY" ] && export TEST_RUNNER_VIPI_READY=1
+[ -n "$CASES" ] && export TEST_RUNNER_VIPI_CASES="$CASES"
 R=$(ls -t ~/vipi-ios/ios/build/dd-device/Build/Products/*.xctestrun | head -1)
 xcodebuild test-without-building -xctestrun "$R" -destination "id=$DEV" -collect-test-diagnostics never -resultBundlePath r.xcresult \
-  -only-testing:ViPiUITests/DemoTests/testVoice 2>&1 </dev/null | while IFS= read -r l; do
+  -only-testing:ViPiUITests/DemoTests/test$T 2>&1 </dev/null | while IFS= read -r l; do
   l=${l%$'\r'}
   case $l in
     *VIPI_SPEAK=*) echo "$l"; afplay "${l##*VIPI_SPEAK=}.wav" & ;;
-    *VIPI_*|*error:*|*"** TEST"*) echo "${l:0:300}" ;;
+    *VIPI_*|*error:*|*"** TEST"*) echo "${l:0:900}" ;;
   esac
 done
 cut -c1-200 voice.log
+SHOTS=~/vipi-ios/ios/build/voice-shots; rm -rf "$SHOTS"
+xcrun xcresulttool export attachments --path r.xcresult --output-path "$SHOTS" >/dev/null 2>&1
 MAC
   ;;
 pull)
