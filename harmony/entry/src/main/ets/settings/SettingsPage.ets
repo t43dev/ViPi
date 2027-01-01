@@ -1,87 +1,23 @@
 import { common, Want } from '@kit.AbilityKit';
 import { inputMethod } from '@kit.IMEKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { FuzzyOption } from 'libvipi.so';
-import { vipi, dropCopiedData, logError } from '../common/Engine';
-import {
-  Settings, loadSettings, saveBool, saveString, saveStrings, saveNumber, MODERN_TONE, SPELL_CHECK, RESTORE,
-  TRADITIONAL, LEARN, FULL_WIDTH, HAPTICS, AUTO_CAP, DOUBLE_SPACE, KEY_POPUP, THEME, FUZZY, LEARNED_CLEARED_AT,
-  LARGE_LAYOUT, PRIVACY_ACCEPTED, applyAppTheme
-} from '../common/Prefs';
+import { logError } from '../common/Engine';
+import { loadSettings, saveBool, PRIVACY_ACCEPTED } from '../common/Prefs';
 
 const RED = '#C8102E';
 const PRIVACY_URL = 'https://vipi.t43.app/privacy';
 
-class ToggleRow {
-  title: string;
-  key: string;
-  detail: string;
-
-  constructor(title: string, key: string, detail: string) {
-    this.title = title;
-    this.key = key;
-    this.detail = detail;
-  }
-}
-
-class ThemeChoice {
-  label: string;
-  value: string;
-
-  constructor(label: string, value: string) {
-    this.label = label;
-    this.value = value;
-  }
-}
-
-const VIETNAMESE: ToggleRow[] = [
-  new ToggleRow('Check spelling', SPELL_CHECK,
-    'Only add marks where they make a real Vietnamese syllable, so words like "class" stay as typed.'),
-  new ToggleRow('Restore non-Vietnamese words', RESTORE,
-    'When a word ends and is not Vietnamese, put back the keys you typed: user, data, more.'),
-  new ToggleRow('Modern tone placement', MODERN_TONE, 'hoà, khoẻ, thuý instead of hòa, khỏe, thúy.'),
-];
-
-const CHINESE: ToggleRow[] = [
-  new ToggleRow('Traditional characters', TRADITIONAL, '头发 becomes 頭髮.'),
-  new ToggleRow('Learn the words I pick', LEARN, 'Words you pick come first next time. Stored only on this device.'),
-  new ToggleRow('Full-width punctuation', FULL_WIDTH, '，。？！ while typing Chinese.'),
-];
-
-const KEYBOARD: ToggleRow[] = [
-  new ToggleRow('Show key popup', KEY_POPUP, 'Show a larger letter above the key you press.'),
-  new ToggleRow('Vibrate on key press', HAPTICS, ''),
-  new ToggleRow('Auto-capitalize', AUTO_CAP, 'Start sentences with a capital letter.'),
-  new ToggleRow('"." shortcut', DOUBLE_SPACE, 'Double-tap the space bar for a period and a space.'),
-];
-
-const LARGE: ThemeChoice[] = [
-  new ThemeChoice('Split: one half on each side of the fold', 'SPLIT'),
-  new ThemeChoice('Wide: one keyboard in the middle', 'WIDE'),
-];
-
-const THEMES: ThemeChoice[] = [new ThemeChoice('System', 'SYSTEM'), new ThemeChoice('Light', 'LIGHT'), new ThemeChoice('Dark', 'DARK')];
-
-/** Cài đặt và hướng dẫn bật bàn phím. Giao diện tiếng Anh, cùng nội dung với bản Android. */
+/** Hướng dẫn bật bàn phím. Cài đặt gõ nằm trong bàn phím (SettingsPanel). Giao diện tiếng Anh. */
 @Entry
 @Component
 struct SettingsPage {
-  @State settings: Settings = new Settings();
+  @State privacyAccepted: boolean = true;
   @State status: string = '';
-  @State cleared: boolean = false;
-  @State fuzzyOptions: FuzzyOption[] = [];
   @State tryText: string = '';
   private ctx: common.UIAbilityContext = AppStorage.get<common.UIAbilityContext>('abilityContext') as common.UIAbilityContext;
 
   aboutToAppear(): void {
-    this.settings = loadSettings(this.ctx, true);
-    // danh sách quy tắc là dữ liệu tĩnh của thư viện: không cần nạp lõi (nạp là chép 23 MB từ điển vào sandbox của app)
-    try {
-      this.fuzzyOptions = vipi.fuzzyOptions();
-    } catch (e) {
-      logError(`fuzzy options: ${JSON.stringify(e)}`);
-    }
-    dropCopiedData(this.ctx);
+    this.privacyAccepted = loadSettings(this.ctx).privacyAccepted;
     this.refresh();
   }
 
@@ -105,79 +41,6 @@ struct SettingsPage {
     this.status = state === inputMethod.EnabledState.DISABLED ?
       '1. Open Settings and search for "keyboard". 2. Turn on ViPi. 3. Come back and tap Switch to ViPi.' :
       'ViPi is on. Switch to it to start typing.';
-  }
-
-  private value(key: string): boolean {
-    const s = this.settings;
-    switch (key) {
-      case MODERN_TONE:
-        return s.modernTone;
-      case SPELL_CHECK:
-        return s.spellCheck;
-      case RESTORE:
-        return s.restore;
-      case TRADITIONAL:
-        return s.traditional;
-      case LEARN:
-        return s.learn;
-      case FULL_WIDTH:
-        return s.fullWidth;
-      case HAPTICS:
-        return s.haptics;
-      case AUTO_CAP:
-        return s.autoCap;
-      case DOUBLE_SPACE:
-        return s.doubleSpace;
-      case KEY_POPUP:
-        return s.keyPopup;
-      default:
-        return false;
-    }
-  }
-
-  /**
-   * Sau mỗi lần đổi cài đặt: đóng bàn phím đang mở ở ô "Try it here". Bàn phím chạy ở tiến trình khác và chỉ đọc
-   * lại cài đặt khi hiện lên, nên nếu để nó mở thì tắt rung hay đổi giao diện chưa có tác dụng tới lần mở sau.
-   */
-  private saved(): void {
-    this.settings = loadSettings(this.ctx, false);
-    try {
-      this.getUIContext().getFocusController().clearFocus();
-    } catch (e) {
-      logError(`clear focus: ${JSON.stringify(e)}`);
-    }
-  }
-
-  private set(key: string, on: boolean): void {
-    saveBool(this.ctx, key, on);
-    this.saved();
-  }
-
-  private setTheme(value: string): void {
-    saveString(this.ctx, THEME, value);
-    applyAppTheme(this.ctx, value);
-    this.saved();
-  }
-
-  private setLarge(value: string): void {
-    saveString(this.ctx, LARGE_LAYOUT, value);
-    this.saved();
-  }
-
-  private setFuzzy(id: string, on: boolean): void {
-    const list = this.settings.fuzzy.filter((x: string) => x !== id);
-    if (on) {
-      list.push(id);
-    }
-    saveStrings(this.ctx, FUZZY, list);
-    this.saved();
-  }
-
-  /** File từ đã học nằm trong sandbox của bàn phím: ghi mốc thời gian, bàn phím tự xoá lần hiện tiếp theo. */
-  private clearLearned(): void {
-    saveNumber(this.ctx, LEARNED_CLEARED_AT, Date.now());
-    this.cleared = true;
-    this.saved();
   }
 
   private switchToViPi(): void {
@@ -208,7 +71,7 @@ struct SettingsPage {
 
   private acceptPrivacy(): void {
     saveBool(this.ctx, PRIVACY_ACCEPTED, true);
-    this.settings = loadSettings(this.ctx, false);
+    this.privacyAccepted = true;
   }
 
   /** Không đồng ý: đóng app, lần mở sau hỏi lại. */
@@ -224,8 +87,9 @@ struct SettingsPage {
         Text('Welcome to ViPi').fontSize(20).fontWeight(FontWeight.Bold).width('100%')
         Text('Before you start, please read the ViPi Privacy Policy. ViPi turns your keystrokes into text on ' +
           'this device. It does not collect your typing or send it anywhere, and it has no internet access. ' +
-          'Words you pick while typing Chinese are learned and stored only on this device. ViPi asks for the ' +
-          'vibrate permission for key press feedback, which you can turn off in these settings.')
+          'Words you pick while typing Chinese are learned and stored only on this device. Voice typing uses the ' +
+          'microphone only after you tap its key, and turns your voice into text on this device. Key presses can ' +
+          'vibrate; you can turn that off in the keyboard.')
           .fontSize(15)
           .margin({ top: 12 })
           .width('100%')
@@ -293,24 +157,6 @@ struct SettingsPage {
   }
 
   @Builder
-  toggle(row: ToggleRow) {
-    Column() {
-      Row() {
-        Text(row.title).fontSize(16).layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.value(row.key) })
-          .selectedColor(RED)
-          .onChange((on: boolean) => this.set(row.key, on))
-      }
-      .width('100%')
-      if (row.detail.length > 0) {
-        Text(row.detail).fontSize(13).opacity(0.75).width('100%')
-      }
-    }
-    .padding({ top: 8, bottom: 4 })
-    .width('100%')
-  }
-
-  @Builder
   button(label: string, action: () => void) {
     Button(label)
       .type(ButtonType.Capsule)
@@ -337,68 +183,14 @@ struct SettingsPage {
             .height(80)
             .margin({ top: 8 })
 
-          this.section('Vietnamese')
-          this.note('Vietnamese and English are one keyboard: ViPi tells them apart as you type, so treen becomes trên and server stays server. Tap the globe key to switch to Chinese and back; hold it for more choices and these settings. Hold a key on the top row for its number. Word lists from Vikey.')
-          ForEach(VIETNAMESE, (row: ToggleRow) => {
-            this.toggle(row)
-          }, (row: ToggleRow) => row.key)
+          this.section('How it works')
+          this.note('Vietnamese and English are one keyboard: ViPi tells them apart as you type, so treen becomes trên and server stays server. Tap the globe key to switch to Chinese and back. Hold a key on the top row for its number. Word lists from Vikey.')
 
-          this.section('Chinese')
-          ForEach(CHINESE, (row: ToggleRow) => {
-            this.toggle(row)
-          }, (row: ToggleRow) => row.key)
-          if (this.cleared) {
-            this.note('Learned words cleared.')
-          }
-          this.button('Clear learned words', () => this.clearLearned())
-          Text('Fuzzy pinyin').fontSize(14).opacity(0.75).width('100%').margin({ top: 10 })
-          ForEach(this.fuzzyOptions, (o: FuzzyOption) => {
-            Row() {
-              Checkbox({ name: o.id })
-                .select(this.settings.fuzzy.includes(o.id))
-                .selectedColor(RED)
-                .onChange((on: boolean) => this.setFuzzy(o.id, on))
-              Text(o.label).fontSize(15)
-            }
-            .width('100%')
-          }, (o: FuzzyOption) => o.id)
+          this.section('Settings')
+          this.note('Hold the globe key on the keyboard and choose ViPi Settings.')
 
-          this.section('Appearance')
-          this.note('For the keyboard and this screen.')
-          Row() {
-            ForEach(THEMES, (t: ThemeChoice) => {
-              Row() {
-                Radio({ value: t.value, group: 'theme' })
-                  .checked(this.settings.theme === t.value)
-                  .onChange((on: boolean) => {
-                    if (on) {
-                      this.setTheme(t.value);
-                    }
-                  })
-                Text(t.label).fontSize(15).margin({ right: 16 })
-              }
-            }, (t: ThemeChoice) => t.value)
-          }
-          .width('100%')
-
-          this.section('Keyboard')
-          Text('On large screens (an unfolded phone or a tablet)').fontSize(14).opacity(0.75).width('100%').margin({ top: 6 })
-          ForEach(LARGE, (t: ThemeChoice) => {
-            Row() {
-              Radio({ value: t.value, group: 'large' })
-                .checked(this.settings.largeLayout === t.value)
-                .onChange((on: boolean) => {
-                  if (on) {
-                    this.setLarge(t.value);
-                  }
-                })
-              Text(t.label).fontSize(15)
-            }
-            .width('100%')
-          }, (t: ThemeChoice) => t.value)
-          ForEach(KEYBOARD, (row: ToggleRow) => {
-            this.toggle(row)
-          }, (row: ToggleRow) => row.key)
+          this.section('Voice typing and vibration')
+          this.note('HarmonyOS keeps the microphone and vibration from a keyboard in basic mode. To use them, turn on full experience mode for ViPi where you turned it on in Settings, then tap the microphone above the keys and speak. Your voice becomes text on this device; it is not saved or sent anywhere.')
 
           this.section('About')
           this.note('ViPi is free software under GPL-3.0. Typing stays on this device.')
@@ -412,7 +204,7 @@ struct SettingsPage {
       .height('100%')
       .align(Alignment.Top)
 
-      if (!this.settings.privacyAccepted) {
+      if (!this.privacyAccepted) {
         this.privacyDialog()
       }
     }

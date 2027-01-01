@@ -14,16 +14,17 @@ out="${HARMONY_BUILD_DIR:-${TMPDIR:-/tmp}/vipi-harmony}"
 mkdir -p "$out"
 rsync -a --delete --exclude /build --exclude /entry/build --exclude /.hvigor --exclude /native/target \
   --exclude /oh_modules --exclude /entry/oh_modules "$here/harmony/" "$out/"
-# OpenHarmony SDK instead of HarmonyOS: numeric API levels and runtimeOS OpenHarmony
-api=$(ls "$OHOS_SDK_ROOT" | grep -E '^[0-9]+$' | sort -n | tail -1)
-sed -i -E "s/\"targetSdkVersion\": \"[^\"]+\"/\"targetSdkVersion\": $api/; s/\"compatibleSdkVersion\": \"[^\"]+\"/\"compatibleSdkVersion\": $api, \"compileSdkVersion\": $api/; s/\"runtimeOS\": \"HarmonyOS\"/\"runtimeOS\": \"OpenHarmony\"/" "$out/build-profile.json5"
+# OpenHarmony SDK instead of HarmonyOS, same API version
+version=$(sed -nE 's/.*"platformVersion": "([^"]+)".*/\1/p' "$(ls -d "$OHOS_SDK_ROOT"/*/ets/oh-uni-package.json | tail -1)")
+sed -i -E "s/\"targetSdkVersion\": \"[^\"]+\"/\"targetSdkVersion\": \"$version\"/; s/\"compatibleSdkVersion\": \"[^\"]+\"/\"compatibleSdkVersion\": \"$version\", \"compileSdkVersion\": \"$version\"/; s/\"runtimeOS\": \"HarmonyOS\"/\"runtimeOS\": \"OpenHarmony\"/" "$out/build-profile.json5"
 # OpenHarmony names the phone device type "default"
 sed -i -E 's/"deviceTypes": \[[^]]*\]/"deviceTypes": ["default", "tablet"]/' "$out/entry/src/main/module.json5"
 # what ohpm install would do for the local native types package
 mkdir -p "$out/entry/oh_modules"
 ln -sfn ../src/main/cpp/types/libvipi "$out/entry/oh_modules/libvipi.so"
 cd "$out"
-export OHOS_BASE_SDK_HOME="$OHOS_SDK_ROOT" NODE_PATH="$HVIGOR_NODE_MODULES" VIPI_RESOURCES="$here/Resources"
+export OHOS_BASE_SDK_HOME="$OHOS_SDK_ROOT" NODE_PATH="$HVIGOR_NODE_MODULES" VIPI_RESOURCES="$here/Resources" \
+  VIPI_SUGGEST_MODELS="$here/build/suggest" VIPI_SPEECH_MODELS="$here/build/speech"
 node "$HVIGOR_NODE_MODULES/@ohos/hvigor/bin/hvigor.js" --mode module -p module=entry@default -p product=default \
   -p buildMode="${BUILD_MODE:-debug}" "${1:-assembleHap}" --no-daemon
 find "$out/entry/build" -name '*.hap' -newer "$out/build-profile.json5" -exec ls -la {} \;

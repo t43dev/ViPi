@@ -1,10 +1,12 @@
 type Fn = (...a: any[]) => any;
 export const handlers: Record<string, Fn> = {};
+export const security = { mode: 1 };
 const ability = {
   on: (t: string, f: Fn) => { handlers[t] = f; },
   off: (t: string) => { delete handlers[t]; },
   createPanel: async () => ({ resize: async () => {}, setUiContent: async () => {}, on: () => {} }),
   destroyPanel: async () => {},
+  getSecurityMode: () => security.mode,
 };
 const delegate = {
   on: (t: string, f: Fn) => { handlers['kd:' + t] = f; },
@@ -19,6 +21,7 @@ export const inputMethodEngine = {
   ExtendAction: { SELECT_ALL: 0, CUT: 3, COPY: 4, PASTE: 5 },
   PanelType: { SOFT_KEYBOARD: 0, STATUS_BAR: 1 },
   PanelFlag: { FLG_FIXED: 0, FLG_FLOATING: 1 },
+  SecurityMode: { BASIC: 0, FULL: 1 },
   getInputMethodAbility: () => ability,
   getKeyboardDelegate: () => delegate,
 };

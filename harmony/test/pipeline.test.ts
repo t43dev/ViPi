@@ -1,8 +1,12 @@
 import './mocks/globals';
-import { handlers } from './mocks/ime';
+import { existsSync } from 'fs';
+import { handlers, security } from './mocks/ime';
+import { granted } from './mocks/ability';
+import { sound } from './mocks/audio';
 import { keyboardController } from '../entry/src/main/ets/ime/KeyboardController';
 import { KeyInput, KeyKind } from '../entry/src/main/ets/common/Engine';
 import { PICK_TOGGLE, Shift } from '../entry/src/main/ets/ime/Board';
+import v from './mocks/libvipi';
 
 /** Ô nhập giả theo đúng mô tả API: chữ tạm (preview) là một đoạn trong văn bản, finish thì thành chữ thật. */
 class Client {
@@ -271,6 +275,111 @@ function tap(label: string, id = 1) { const k = keyAt(label); board.touchDown(id
   board.resize(795, 244, 562);
   expect('Wide setting: one block on the inner screen', String(board.split), 'false');
   board.largeSplit = true;
+
+  const kc: any = keyboardController;
+  const files = process.env.FILES_DIR as string;
+  board.resize(392, 278, 870);
+  if (existsSync(files + '/suggest-1000/SuggestEN.bin')) {
+    handlers['keyboardShow']();
+    for (let i = 0; i < 100 && !(v.suggestReady(true) && v.suggestReady(false)); i++) await sleep(100);
+    const toEnglish = async () => { toVietnamese(); c = start({}); type('server '); c = start({}); await sleep(5); };
+    await toEnglish();
+    type('thi');
+    await sleep(5);
+    expect('English word: ways to finish it on the bar', String(kc.words.length > 1 && kc.words.some((w: any) => w.text.startsWith('thi') && !w.quoted)), 'true');
+    c = start({});
+    type('I want to thank ');
+    await sleep(5);
+    expect('next words after a space', String(kc.words.length > 0 && kc.words.every((w: any) => w.next)), 'true');
+    const picked = kc.words[0].text;
+    kc.onWord(0);
+    expect('tapping a next word inserts it and a space', c.text, `I want to thank ${picked} `);
+    const slip = (w: string, off: Record<number, number>) => {
+      for (let i = 0; i < w.length; i++) {
+        const k = keyAt(w[i]);
+        const x = k.x + k.w / 2 + (off[i] ?? 0) * k.w, y = k.y + k.h / 2;
+        board.touchDown(1, x, y); board.touchUp(1, x, y);
+      }
+    };
+    await toEnglish();
+    type('I ');
+    await sleep(5);
+    slip('rhonk', { 0: 0.34, 2: -0.34 });
+    await sleep(5);
+    tap('k7');
+    expect('a slipped word is fixed at the space', c.text, 'I think ');
+    tap('k2');
+    expect('Backspace right after puts the typed word back', c.text, 'I rhonk');
+    c = start({ inputPattern: 5 });
+    type('thi');
+    await sleep(5);
+    expect('no suggestions in an email field', String(kc.words.length), '0');
+    keyboardController.changeBool('autoCorrect', false);
+    keyboardController.changeBool('suggestions', false);
+    await toEnglish();
+    type('thi');
+    await sleep(5);
+    expect('suggestions switched off in the keyboard', String(kc.words.length), '0');
+    keyboardController.changeBool('autoCorrect', true);
+    keyboardController.changeBool('suggestions', true);
+  } else console.log('SKIP suggestions: no build/suggest');
+
+  let asked: any = null;
+  let panel = false;
+  ctx.startAbility = async (w: any) => { asked = w; };
+  keyboardController.attachView({ draw: () => {}, showSettings: (show: boolean) => { panel = show; } });
+  keyboardController.onPickInput(3);
+  expect('ViPi Settings opens inside the keyboard', String(panel) + String(asked), 'truenull');
+  handlers['keyboardHide']();
+  expect('hiding the keyboard closes the settings', String(panel), 'false');
+  handlers['keyboardShow']();
+  toVietnamese();
+  c = start({});
+  security.mode = 0;
+  keyboardController.onVoice();
+  expect('basic mode: says what voice typing needs', String(board.messageValue.includes('full experience mode')) + kc.dictation.state, 'true0');
+  security.mode = 1;
+  granted.microphone = false;
+  keyboardController.onVoice();
+  expect('no microphone permission: the app asks for it', String(asked?.parameters?.microphone) + kc.dictation.state, 'true0');
+  granted.microphone = true;
+  c = start({ inputPattern: 7 });
+  expect('no microphone in a password field', String(board.micValue), '0');
+  if (process.env.VIPI_CLIP && existsSync(files + '/speech-1000/vi.tzf')) {
+    sound.file = process.env.VIPI_CLIP;
+    const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await sleep(50); };
+    const words = () => c.text.trim().split(/\s+/).length;
+    c = start({});
+    keyboardController.onVoice();
+    await until(() => words() > 6);
+    expect('voice: words appear while speaking', String(words() > 6) + kc.dictation.state, 'true2');
+    await sleep(2500);
+    keyboardController.onVoice();
+    await until(() => kc.dictation.state === 0);
+    const said = c.text;
+    console.log('     ', said);
+    expect('voice: a finished sentence', String(said.endsWith('.')) + String(said[0] === said[0].toUpperCase()), 'truetrue');
+    type(' va');
+    keyboardController.onVoice();
+    await until(() => c.text.length > said.length + 12);
+    const live = c.text;
+    type('n');
+    expect('voice: a key stops it and keeps the text', String(c.text.startsWith(live.slice(0, -1))) + kc.dictation.state, 'true0');
+    expect('voice: goes on mid-sentence with a space and lower case', String(/ va? [a-zà-ỹđ]/.test(c.text.slice(said.length, said.length + 6))), 'true');
+    c = start({ enterKeyType: 3 });
+    keyboardController.onVoice();
+    await until(() => words() > 6);
+    await sleep(2500);
+    keyboardController.onVoice();
+    await until(() => kc.dictation.state === 0);
+    expect('voice: no closing full stop in a search field', String(/[a-zà-ỹđ]$/.test(c.text)), 'true');
+    keyboardController.onVoice();
+    await until(() => kc.dictation.state === 2);
+    handlers['keyboardHide']();
+    expect('voice: hiding the keyboard stops it', String(kc.dictation.state), '0');
+    await sleep(50);
+    expect('voice: the microphone is released every time', String(sound.released), '4');
+  } else console.log('SKIP voice: no VIPI_CLIP or build/speech');
   console.log(fails === 0 ? 'ALL PASS' : `${fails} FAILED`);
   process.exit(fails === 0 ? 0 : 1);
 })();

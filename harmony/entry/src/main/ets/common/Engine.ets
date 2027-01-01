@@ -1,5 +1,5 @@
 import vipi from 'libvipi.so';
-import { Outcome } from 'libvipi.so';
+import { Cell, Heard, Outcome, TouchRect } from 'libvipi.so';
 import { common, bundleManager } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -31,6 +31,9 @@ export enum Mode {
 export class KeyInput {
   kind: KeyKind;
   text: string;
+  /** Chỗ chạm trên bàn phím (vp), NaN với bàn phím thật. */
+  x: number = NaN;
+  y: number = NaN;
 
   constructor(kind: KeyKind, text: string = '') {
     this.kind = kind;
@@ -39,6 +42,12 @@ export class KeyInput {
 
   static char(text: string): KeyInput {
     return new KeyInput(KeyKind.TEXT, text);
+  }
+
+  at(x: number, y: number): KeyInput {
+    this.x = x;
+    this.y = y;
+    return this;
   }
 }
 
@@ -94,20 +103,48 @@ function prepareData(ctx: common.Context): string {
   return dir;
 }
 
-/**
- * App cài đặt không dùng dữ liệu của lõi (bàn phím chạy trong sandbox riêng và tự chép phần của nó): bỏ bản
- * chép ~23 MB mà các bản trước để lại trong sandbox của app.
- */
-export function dropCopiedData(ctx: common.Context): void {
-  try {
-    for (const name of fs.listFileSync(ctx.filesDir)) {
-      if (name.startsWith('res-')) {
-        fs.rmdirSync(`${ctx.filesDir}/${name}`);
-      }
-    }
-  } catch (e) {
-    logError(`cannot remove copied data: ${JSON.stringify(e)}`);
+const extracting: Map<string, Promise<string>> = new Map<string, Promise<string>>();
+
+/** Một file trong rawfile/<folder> dưới dạng file thật (lõi ánh xạ thẳng vào bộ nhớ); chép ở luồng nền lần đầu dùng. */
+export function dataFile(ctx: common.Context, folder: string, name: string): Promise<string> {
+  const key = `${folder}/${name}`;
+  const running = extracting.get(key);
+  if (running !== undefined) {
+    return running;
   }
+  const work = extractFile(ctx, folder, name);
+  extracting.set(key, work);
+  work.catch(() => {
+    extracting.delete(key);
+  });
+  return work;
+}
+
+async function extractFile(ctx: common.Context, folder: string, name: string): Promise<string> {
+  const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+  const dir = `${ctx.filesDir}/${folder}-${info.versionCode}`;
+  const path = `${dir}/${name}`;
+  if (fs.accessSync(path)) {
+    return path;
+  }
+  for (const old of fs.listFileSync(ctx.filesDir)) {
+    if (old.startsWith(`${folder}-`) && old !== `${folder}-${info.versionCode}`) {
+      fs.rmdirSync(`${ctx.filesDir}/${old}`);
+    }
+  }
+  if (!fs.accessSync(dir)) {
+    fs.mkdirSync(dir, true);
+  }
+  const raw = `${folder}/${name}`;
+  const started = Date.now();
+  const d = ctx.resourceManager.getRawFdSync(raw);
+  const error = await vipi.extract(d.fd, d.offset, d.length, path);
+  ctx.resourceManager.closeRawFdSync(raw);
+  if (error.length > 0) {
+    throw new Error(`${raw}: ${error}`);
+  }
+  log(`${raw} copied in ${Date.now() - started} ms`);
+  return path;
 }
 
 /** Nạp lõi một lần cho tiến trình; false nếu không nạp được (khi đó bàn phím gõ như bàn phím thường). */
@@ -130,12 +167,9 @@ export function openEngine(ctx: common.Context): boolean {
   }
 }
 
-/** Nhóm dữ liệu chung giữa app cài đặt và bàn phím (hai sandbox khác nhau), xem Prefs.ets. */
-export const DATA_GROUP = 'group.dev.t43.vipi';
-
-/** File từ đã học: chỉ bàn phím đọc/ghi, trong sandbox riêng của nó (nhóm chung chỉ đọc ở chế độ cơ bản). */
+/** File từ đã học, trong sandbox riêng của bàn phím. */
 export function learnedWordsFile(ctx: common.Context): string {
   return `${ctx.filesDir}/pinyin-user.json`;
 }
 
-export { vipi, Outcome };
+export { vipi, Cell, Heard, Outcome, TouchRect };

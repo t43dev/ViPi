@@ -3,6 +3,7 @@
 set -e
 D=/Applications/DevEco-Studio.app/Contents
 export DEVECO_SDK_HOME=$D/sdk JAVA_HOME=$D/jbr/Contents/Home VIPI_RESOURCES=$HOME/Harmony/Resources
+export VIPI_SUGGEST_MODELS=$HOME/Harmony/suggest VIPI_SPEECH_MODELS=$HOME/Harmony/speech
 export PATH=$JAVA_HOME/bin:$D/tools/node/bin:$D/tools/ohpm/bin:$D/tools/hvigor/bin:$PATH
 K=$HOME/Harmony/signing
 B=$HOME/Harmony/vipi-release-build

@@ -1,4 +1,4 @@
-import { KeyInput, KeyKind } from '../common/Engine';
+import { Cell, KeyInput, KeyKind, TouchRect } from '../common/Engine';
 import { Palette, makePalette, css } from './Palette';
 
 /**
@@ -17,6 +17,13 @@ export interface BoardListener {
   /** Thanh gợi ý tiếng Việt: 0 = đúng các phím đã gõ, 1 = chữ đang hiện. */
   onSuggestion(index: number): void;
   onCursor(delta: number): void;
+  /** Thanh gợi ý Việt · Anh (khi không có chữ Việt đang gõ): chạm ô thứ `index` của setWords. */
+  onWord(index: number): void;
+  onVoice(): void;
+  /** Chạm xuống trên trang chữ của điện thoại: chỉ số (trong onTouchKeys) của phím được gõ; `index` là phím ở chỗ chạm. */
+  onTouchPick(x: number, y: number, index: number): number;
+  /** Bố cục phím vừa đổi: các phím chữ, cách, xoá, Shift của trang chữ; rỗng ở trang khác. */
+  onTouchKeys(keys: TouchRect[]): void;
   onPaste(): void;
   feedback(): void;
   redraw(staticLayer: boolean): void;
@@ -34,6 +41,8 @@ export enum Layout { LETTERS, NUMBERS, SYMBOLS }
 export enum Shift { OFF, ONCE, LOCK }
 
 export enum Action { RETURN, SEND, SEARCH, GO, NEXT, DONE }
+
+export enum Mic { HIDDEN, READY, ON }
 
 enum Kind { CHAR, SHIFT, BACKSPACE, NUMBERS, LETTERS, SYMBOLS, MODE, SPACE, RETURN, SPACER, GAP }
 
@@ -211,6 +220,7 @@ class Icons {
   static readonly check = new IconPath('M5 12 L10 17 L20 7');
   static readonly globe = new IconPath('M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 M3 12 L21 12 M12 3 C15 6 15 18 12 21 M12 3 C9 6 9 18 12 21');
   static readonly clipboard = new IconPath('M7 4 L17 4 Q19 4 19 6 L19 19 Q19 21 17 21 L7 21 Q5 21 5 19 L5 6 Q5 4 7 4 Z M9 4 L9 2.5 L15 2.5 L15 4 M9 10 L15 10 M9 14 L13 14');
+  static readonly mic = new IconPath('M12 3 Q15 3 15 6 L15 11 Q15 14 12 14 Q9 14 9 11 L9 6 Q9 3 12 3 Z M5 11 C5 15 8 18 12 18 C16 18 19 15 19 11 M12 18 L12 21 M8 21 L16 21');
   static readonly chevronDown = new IconPath('M6 9 L12 15 L18 9');
   static readonly chevronUp = new IconPath('M6 15 L12 9 L18 15');
   static readonly sliders = new IconPath('M4 7 L12 7 M18 7 L20 7 M4 17 L6 17 M12 17 L20 17 M17.5 7 A2.5 2.5 0 1 1 12.5 7 A2.5 2.5 0 1 1 17.5 7 M11.5 17 A2.5 2.5 0 1 1 6.5 17 A2.5 2.5 0 1 1 11.5 17');
@@ -285,6 +295,9 @@ export class Board {
   private preedit: string = '';
   private suggestKeys: string = '';
   private suggestWord: string = '';
+  private words: Cell[] = [];
+  private micValue: Mic = Mic.HIDDEN;
+  private messageValue: string = '';
 
   // MARK: - Kích thước
 
@@ -375,6 +388,10 @@ export class Board {
     }
   }
 
+  get isDark(): boolean {
+    return this.dark;
+  }
+
   get background(): number {
     return this.palette.bg;
   }
@@ -404,6 +421,28 @@ export class Board {
     this.suggestKeys = keys;
     this.suggestWord = word;
     this.listener.redraw(false);
+  }
+
+  setWords(list: Cell[]): void {
+    if (list.length === 0 && this.words.length === 0) {
+      return;
+    }
+    this.words = list;
+    this.listener.redraw(false);
+  }
+
+  set mic(v: Mic) {
+    if (this.micValue !== v) {
+      this.micValue = v;
+      this.listener.redraw(false);
+    }
+  }
+
+  set message(v: string) {
+    if (this.messageValue !== v) {
+      this.messageValue = v;
+      this.listener.redraw(false);
+    }
   }
 
   /**
@@ -580,6 +619,7 @@ export class Board {
     if (this.split) {
       this.layoutSplit();
       this.layoutCandidates();
+      this.reportKeys();
       return;
     }
     // điện thoại: lề 4, phím (W − 8 − 54)/10; màn rộng ≥ 600 vp: một khối, phím tối đa 64 vp, canh giữa
@@ -605,6 +645,37 @@ export class Board {
       }
     }
     this.layoutCandidates();
+    this.reportKeys();
+  }
+
+  /** Mọi phím theo thứ tự các hàng: chỉ số ở đây là chỉ số trong onTouchKeys / onTouchPick. */
+  private flat: Key[] = [];
+
+  private reportKeys(): void {
+    this.flat = [];
+    const list: TouchRect[] = [];
+    for (let r = 0; r < this.rows.length; r++) {
+      for (const k of this.rows[r]) {
+        const kind = k.kind === Kind.SPACE ? 'space' : k.kind === Kind.BACKSPACE ? 'backspace' : k.kind === Kind.SHIFT ? 'shift' :
+          k.kind === Kind.CHAR && /^[a-z]$/.test(k.label) ? k.label : '';
+        if (this.layoutValue === Layout.LETTERS && kind.length > 0) {
+          list.push({ index: this.flat.length, kind: kind, row: r, x: k.x, y: k.y, w: k.w, h: k.h });
+        }
+        this.flat.push(k);
+      }
+    }
+    this.listener.onTouchKeys(list);
+  }
+
+  /** Phím mà một lần chạm gõ: trên trang chữ của điện thoại, bộ gợi ý có thể chọn phím bên cạnh theo câu đang gõ. */
+  private pick(k: Key, x: number, y: number): Key {
+    if (this.width >= 600 || this.layoutValue !== Layout.LETTERS || this.chineseValue || this.lockedValue ||
+      (k.kind !== Kind.CHAR && k.kind !== Kind.SPACE && k.kind !== Kind.BACKSPACE && k.kind !== Kind.SHIFT)) {
+      return k;
+    }
+    const i = this.flat.indexOf(k);
+    const picked = i < 0 ? i : this.listener.onTouchPick(x, y, i);
+    return picked >= 0 && picked < this.flat.length ? this.flat[picked] : k;
   }
 
   /** Phím rộng clamp((W/2 − 44)/5, 56, 64) vp; hai nửa sát hai mép, khoảng hở giữa nằm trên bản lề. */
@@ -929,6 +1000,26 @@ export class Board {
         this.drawIcon(ctx, this.gridOpen ? Icons.chevronUp : Icons.chevronDown, r, cy, 22, p.icon);
       }
       this.drawCandidates(ctx);
+      return;
+    }
+    if (this.micValue !== Mic.HIDDEN) {
+      if (this.barPressed === BAR_RIGHT) {
+        this.pressedCircle(ctx, r, cy);
+      }
+      if (this.micValue === Mic.READY) {
+        this.drawIcon(ctx, Icons.mic, r, cy, 22, p.icon);
+      } else {
+        ctx.fillStyle = '#E5322D';
+        ctx.beginPath();
+        ctx.arc(r, cy, 13, 0, Math.PI * 2);
+        ctx.fill();
+        this.roundRect(ctx, r - 4.5, cy - 4.5, 9, 9, 1.5, '#FFFFFF');
+      }
+    }
+    if (this.messageValue.length > 0) {
+      const room = this.midR - this.midL;
+      const size = Math.min(15, 15 * room / Math.max(1, this.measure(this.messageValue, 15)));
+      this.text(ctx, this.messageValue, (this.midL + this.midR) / 2, cy, size, p.hint);
     } else {
       this.drawSuggestions(ctx);
     }
@@ -1021,6 +1112,7 @@ export class Board {
     const p = this.palette;
     const cells = this.suggestionCells();
     if (cells.length === 0) {
+      this.drawWords(ctx);
       return;
     }
     const w = (this.sugR - this.sugL) / 3;
@@ -1036,6 +1128,42 @@ export class Board {
       const weight = i === 1 ? 'bold' : 'normal';
       this.text(ctx, this.ellipsizeStart(cells[i], 16, weight, w - 12), l + w / 2, cy, 16, p.text, weight);
       if (i === 0) {
+        ctx.fillStyle = css(p.divider);
+        ctx.fillRect(l + w - 0.5, cy - 11, 1, 22);
+      }
+    }
+  }
+
+  private ellipsizeEnd(s: string, size: number, weight: string, room: number): string {
+    if (this.measure(s, size, weight) <= room) {
+      return s;
+    }
+    let t = s;
+    while (t.length > 1 && this.measure(t + '…', size, weight) > room) {
+      t = t.substring(0, t.length - 1);
+    }
+    return t + '…';
+  }
+
+  /** Gợi ý từ: từ đã gõ trong ngoặc kép và mờ, chữ dấu cách sẽ đưa vào in đậm, cách gõ tiếp hay từ tiếp theo. */
+  private drawWords(ctx: CanvasRenderingContext2D): void {
+    const n = this.words.length;
+    if (n === 0) {
+      return;
+    }
+    const p = this.palette;
+    const w = (this.sugR - this.sugL) / n;
+    const cy = this.barH / 2;
+    for (let i = 0; i < n; i++) {
+      const c = this.words[i];
+      const l = this.sugL + i * w;
+      if (i === this.pressedSuggestion) {
+        this.roundRect(ctx, l + 2, cy - 18, w - 4, 36, RADIUS, css(p.text, 0x1F / 255));
+      }
+      const weight = c.highlighted ? 'bold' : 'normal';
+      const label = this.ellipsizeEnd(c.quoted ? `"${c.text}"` : c.text, 16, weight, w - 12);
+      this.text(ctx, label, l + w / 2, cy, 16, c.quoted ? p.hint : p.text, weight);
+      if (i < n - 1) {
         ctx.fillStyle = css(p.divider);
         ctx.fillRect(l + w - 0.5, cy - 11, 1, 22);
       }
@@ -1210,7 +1338,7 @@ export class Board {
       } else {
         this.barRegion = BAR_MID;
       }
-      this.barPressed = this.barRegion === BAR_PASTE || (this.barRegion === BAR_RIGHT && this.candidates.length > 0) ? this.barRegion : -1;
+      this.barPressed = this.barRegion === BAR_PASTE || (this.barRegion === BAR_RIGHT && (this.candidates.length > 0 || this.micValue !== Mic.HIDDEN)) ? this.barRegion : -1;
       if (this.barRegion === BAR_GRID) {
         this.barDownScroll = this.gridScroll;
         this.pressedCandidate = this.gridAt(x, y);
@@ -1228,8 +1356,8 @@ export class Board {
     if (this.gridOpen) {
       return;
     }
-    const k = this.hit(x, y);
-    if (k === null) {
+    const touched = this.hit(x, y);
+    if (touched === null) {
       return;
     }
     // ngón thứ hai chạm: phím của ngón trước được gõ luôn (gõ nhanh hai tay). Cả phím quả địa cầu:
@@ -1247,9 +1375,11 @@ export class Board {
       }
       this.pressed.delete(pid);
       if (!t.trackpad && !t.longFired) {
-        this.fire(t.key);
+        this.fire(t.key, t.startX, t.startY);
       }
     }
+    // chọn phím sau khi phím của ngón trước đã gửi đi (bộ gợi ý biết kết quả của nó đã cũ)
+    const k = this.pick(touched, x, y);
     this.listener.feedback();
     const touch = new Touch(k, x, y);
     switch (k.kind) {
@@ -1394,7 +1524,8 @@ export class Board {
     if (t.key.kind === Kind.BACKSPACE) {
       this.stopRepeat();
     } else if (!t.trackpad && !t.longFired) {
-      this.fire(t.key);
+      // trượt sang phím khác thì chỗ chạm là chỗ nhấc ngón
+      this.fire(t.key, t.moved ? x : t.startX, t.moved ? y : t.startY);
     }
     if (t.key.kind === Kind.MODE) {
       this.cancelGlobeHold();
@@ -1432,6 +1563,9 @@ export class Board {
           if (x > this.blockR - SIDE_ICON && this.candidates.length > 0) {
             this.listener.feedback();
             this.setGridOpen(!this.gridOpen);
+          } else if (x > this.blockR - SIDE_ICON && this.preedit.length === 0 && this.micValue !== Mic.HIDDEN) {
+            this.listener.feedback();
+            this.listener.onVoice();
           }
           break;
         case BAR_MID:
@@ -1445,7 +1579,11 @@ export class Board {
             const s = this.suggestionAt(x);
             if (s >= 0 && s === this.pressedSuggestion) {
               this.listener.feedback();
-              this.listener.onSuggestion(s === 0 ? 0 : 1);
+              if (this.suggestWord.length > 0) {
+                this.listener.onSuggestion(s === 0 ? 0 : 1);
+              } else {
+                this.listener.onWord(s);
+              }
             }
           }
           break;
@@ -1484,8 +1622,12 @@ export class Board {
 
   private suggestionAt(x: number): number {
     const cells = this.suggestionCells();
-    if (cells.length === 0 || x < this.sugL || x > this.sugR) {
+    if (x < this.sugL || x >= this.sugR || this.messageValue.length > 0) {
       return -1;
+    }
+    if (cells.length === 0) {
+      const n = this.words.length;
+      return n === 0 ? -1 : Math.min(n - 1, Math.floor((x - this.sugL) / ((this.sugR - this.sugL) / n)));
     }
     const i = Math.max(0, Math.min(2, Math.floor((x - this.sugL) / ((this.sugR - this.sugL) / 3))));
     return cells[i].length > 0 ? i : -1;
@@ -1506,7 +1648,7 @@ export class Board {
     }
   }
 
-  private fire(k: Key): void {
+  private fire(k: Key, x: number, y: number): void {
     this.lastShiftTap = 0;   // phím khác chen giữa hai lần chạm Shift: không phải chạm đúp
     switch (k.kind) {
       case Kind.CHAR: {
@@ -1515,7 +1657,7 @@ export class Board {
         if (this.shiftValue === Shift.ONCE && letters && !k.punct) {
           this.shift = Shift.OFF;
         }
-        this.listener.onKey(KeyInput.char(s));
+        this.listener.onKey(KeyInput.char(s).at(x, y));
         if (this.layoutValue !== this.baseLayout && s === '\'') {
           this.layout = this.baseLayout;
         }

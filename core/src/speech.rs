@@ -7,7 +7,7 @@ use tinyasr::{Event, Models, Options, Session, Word};
 
 const LOAN_WORDS: &str = include_str!("speech-words.txt");
 const LOAN_WORD_SCORE: f32 = 1.0;
-const THREADS: usize = if cfg!(target_os = "android") { 4 } else { 2 };
+const THREADS: usize = if cfg!(any(target_os = "android", target_env = "ohos")) { 4 } else { 2 };
 
 const LEVEL: f32 = 0.9;
 const FIRST_PEAK: f32 = 0.02;

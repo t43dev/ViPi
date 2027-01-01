@@ -5,11 +5,16 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use napi_derive_ohos::napi;
+use napi_ohos::bindgen_prelude::{AsyncTask, Uint8Array};
+use napi_ohos::{Env, Result, Task};
 use vipi_core::composer::{Composer, Key, KeyResult, Mode};
 use vipi_core::pinyin::FuzzyRule;
+use vipi_core::suggest::{Models, Suggester, TapKind, TouchKey};
+
+mod voice;
 
 static ENGINE: Mutex<Option<Composer>> = Mutex::new(None);
 
@@ -249,4 +254,269 @@ pub struct FuzzyOption {
 #[napi]
 pub fn fuzzy_options() -> Vec<FuzzyOption> {
     FuzzyRule::ALL.iter().map(|r| FuzzyOption { id: r.id(), label: r.label() }).collect()
+}
+
+struct Suggest {
+    models: Arc<Models>,
+    inner: Suggester,
+}
+
+static SUGGEST: Mutex<Option<Suggest>> = Mutex::new(None);
+
+fn suggest<R>(none: R, f: impl FnOnce(&mut Suggester) -> R) -> R {
+    match SUGGEST.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        Some(s) => f(&mut s.inner),
+        None => none,
+    }
+}
+
+#[napi]
+pub fn suggest_open(dir: String) {
+    let mut g = SUGGEST.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_some() {
+        return;
+    }
+    let models = Models::new(PathBuf::from(dir));
+    let knows = Box::new(|w: &str| engine().as_ref().is_some_and(|c| c.knows_word(w)));
+    let inner = Suggester::new(Arc::clone(&models), knows);
+    *g = Some(Suggest { models, inner });
+}
+
+fn suggest_models() -> Option<Arc<Models>> {
+    SUGGEST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| Arc::clone(&s.models))
+}
+
+pub struct Warm(bool);
+
+impl Task for Warm {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<bool> {
+        Ok(suggest_models().is_some_and(|m| m.warm_one(self.0)))
+    }
+
+    fn resolve(&mut self, _env: Env, ready: bool) -> Result<bool> {
+        Ok(ready)
+    }
+}
+
+#[napi]
+pub fn suggest_warm(vietnamese: bool) -> AsyncTask<Warm> {
+    AsyncTask::new(Warm(vietnamese))
+}
+
+#[napi]
+pub fn suggest_ready(vietnamese: bool) -> bool {
+    suggest_models().is_some_and(|m| m.ready(vietnamese))
+}
+
+#[napi]
+pub fn suggest_hide() {
+    if let Some(m) = suggest_models() {
+        m.cool_down();
+    }
+    suggest((), |s| s.reset())
+}
+
+#[napi]
+pub fn suggest_options(suggestions: bool, auto_correct: bool) {
+    suggest((), |s| {
+        s.suggestions_on = suggestions;
+        s.auto_correct_on = auto_correct;
+    })
+}
+
+/// `kind`: "a"…"z", "space", "backspace", "shift".
+#[napi(object)]
+pub struct TouchRect {
+    pub index: i32,
+    pub kind: String,
+    pub row: i32,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[napi]
+pub fn suggest_keys(keys: Vec<TouchRect>) {
+    let keys = keys
+        .into_iter()
+        .filter_map(|k| {
+            let kind = match k.kind.as_str() {
+                "space" => TapKind::Space,
+                "backspace" => TapKind::Backspace,
+                "shift" => TapKind::Shift,
+                s => match s.as_bytes() {
+                    [c @ b'a'..=b'z'] => TapKind::Letter(c - b'a'),
+                    _ => return None,
+                },
+            };
+            Some(TouchKey { index: k.index as usize, kind, row: k.row, x: k.x, y: k.y, w: k.w, h: k.h })
+        })
+        .collect();
+    suggest((), |s| s.set_keys(keys))
+}
+
+#[napi]
+pub fn suggest_pick(x: f64, y: f64, index: i32) -> i32 {
+    suggest(index, |s| s.touch_pick(x, y, index.max(0) as usize) as i32)
+}
+
+#[napi]
+pub fn suggest_letter(letter: String, x: f64, y: f64) {
+    if let Some(c) = letter.chars().next() {
+        suggest((), |s| s.letter(c, x as f32, y as f32))
+    }
+}
+
+#[napi]
+pub fn suggest_backspace() {
+    suggest((), |s| s.backspace())
+}
+
+#[napi]
+pub fn suggest_end_word() {
+    suggest((), |s| s.end_word())
+}
+
+#[napi]
+pub fn suggest_forget_correction() {
+    suggest((), |s| s.forget_correction())
+}
+
+#[napi]
+pub fn suggest_invalidate() {
+    suggest((), |s| s.invalidate())
+}
+
+#[napi(object)]
+pub struct Cell {
+    pub text: String,
+    pub quoted: bool,
+    pub highlighted: bool,
+    pub next: bool,
+}
+
+#[napi]
+pub fn suggest_update(context: String, english: bool, keys: String, capitalize: bool) -> Vec<Cell> {
+    suggest(Vec::new(), |s| {
+        s.update(&context, english, &keys, capitalize)
+            .into_iter()
+            .map(|c| Cell { text: c.text, quoted: c.quoted, highlighted: c.highlighted, next: c.next })
+            .collect()
+    })
+}
+
+#[napi]
+pub fn suggest_is_current(context: String) -> bool {
+    suggest(false, |s| s.is_current(&context))
+}
+
+#[napi]
+pub fn suggest_shown() -> String {
+    suggest(String::new(), |s| s.shown_word().to_string())
+}
+
+/// "" = nothing to correct.
+#[napi]
+pub fn suggest_correction() -> String {
+    suggest(String::new(), |s| s.correction().unwrap_or_default().to_string())
+}
+
+#[napi]
+pub fn suggest_did_correct(typed: String, inserted: String) {
+    suggest((), |s| s.did_correct(&typed, &inserted))
+}
+
+/// The typed word to put back, "" = nothing to undo.
+#[napi]
+pub fn suggest_undo(context: String) -> String {
+    suggest(String::new(), |s| s.undo_correction(&context).map(|(_, insert)| insert).unwrap_or_default())
+}
+
+#[napi]
+pub fn suggest_keep() {
+    suggest((), |s| s.keep_shown())
+}
+
+pub struct Extract {
+    fd: i32,
+    offset: u64,
+    length: u64,
+    path: String,
+}
+
+impl Task for Extract {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<String> {
+        Ok(copy_range(self.fd, self.offset, self.length, Path::new(&self.path)).err().map(|e| e.to_string()).unwrap_or_default())
+    }
+
+    fn resolve(&mut self, _env: Env, error: String) -> Result<String> {
+        Ok(error)
+    }
+}
+
+fn copy_range(fd: i32, offset: u64, length: u64, path: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::fd::BorrowedFd;
+    use std::os::unix::fs::FileExt;
+    let source = std::fs::File::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?);
+    let part = path.with_extension("part");
+    let mut out = std::fs::File::create(&part)?;
+    let mut block = vec![0u8; 1 << 20];
+    let mut done = 0;
+    while done < length {
+        let n = block.len().min((length - done) as usize);
+        source.read_exact_at(&mut block[..n], offset + done)?;
+        out.write_all(&block[..n])?;
+        done += n as u64;
+    }
+    drop(out);
+    std::fs::rename(part, path)
+}
+
+/// Copies one file out of the app package (`getRawFdSync`) on a background thread; "" or the error.
+#[napi]
+pub fn extract(fd: i32, offset: i64, length: i64, path: String) -> AsyncTask<Extract> {
+    AsyncTask::new(Extract { fd, offset: offset.max(0) as u64, length: length.max(0) as u64, path })
+}
+
+#[napi(object)]
+pub struct Heard {
+    /// 0 loading, 1 listening, 2 finished, 3 failed.
+    pub state: i32,
+    pub fixed: String,
+    pub open: String,
+}
+
+#[napi]
+pub fn voice_start(model: String, vad: String, language: String) {
+    voice::start(model, vad, language)
+}
+
+/// 16 kHz mono, signed 16 bit, little endian.
+#[napi]
+pub fn voice_push(sound: Uint8Array) {
+    voice::push(&sound)
+}
+
+#[napi]
+pub fn voice_finish() {
+    voice::finish()
+}
+
+#[napi]
+pub fn voice_cancel() {
+    voice::cancel()
+}
+
+#[napi]
+pub fn voice_poll() -> Heard {
+    let (state, fixed, open) = voice::poll();
+    Heard { state, fixed, open }
 }

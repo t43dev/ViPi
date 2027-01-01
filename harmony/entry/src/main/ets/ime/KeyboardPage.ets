@@ -1,5 +1,6 @@
 import { keyboardController, KeyboardView } from './KeyboardController';
 import { css } from './Palette';
+import { SettingsPanel } from './SettingsPanel';
 
 /**
  * Trang của bảng bàn phím: hai Canvas chồng nhau (lớp phím tĩnh và lớp trên), mọi chạm đi vào Board để tự
@@ -13,11 +14,15 @@ struct KeyboardPage {
   private readonly layer: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private keysReady: boolean = false;
   private layerReady: boolean = false;
+  @State settingsOpen: boolean = false;
   @State bg: string = css(keyboardController.board.background);
 
   aboutToAppear(): void {
     const view: KeyboardView = {
-      draw: (staticLayer: boolean, dynamicLayer: boolean): void => this.draw(staticLayer, dynamicLayer)
+      draw: (staticLayer: boolean, dynamicLayer: boolean): void => this.draw(staticLayer, dynamicLayer),
+      showSettings: (show: boolean): void => {
+        this.settingsOpen = show;
+      }
     };
     keyboardController.attachView(view);
   }
@@ -44,6 +49,9 @@ struct KeyboardPage {
   }
 
   private handleTouch(event: TouchEvent): void {
+    if (this.settingsOpen) {
+      return;
+    }
     const board = keyboardController.board;
     for (const t of event.changedTouches) {
       switch (t.type) {
@@ -82,11 +90,14 @@ struct KeyboardPage {
           keyboardController.board.setMeasurer(this.layer);
           this.draw(false, true);
         })
+      if (this.settingsOpen) {
+        SettingsPanel()
+      }
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.bg)
-    .hitTestBehavior(HitTestMode.Block)
+    .hitTestBehavior(this.settingsOpen ? HitTestMode.Default : HitTestMode.Block)
     .onAreaChange((_old: Area, area: Area) => {
       keyboardController.board.resize(Number(area.width), Number(area.height), keyboardController.screenHeight());
       this.draw(true, true);

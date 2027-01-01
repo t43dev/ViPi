@@ -8,7 +8,7 @@
 /entry/build
 /entry/.preview
 /entry/oh-package-lock.json5
-/entry/src/main/resources/rawfile/vipi
+/entry/src/main/resources/rawfile
 /native/target
 /test/node_modules
 /test/node-addon/target

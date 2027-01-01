@@ -1,25 +1,35 @@
 import { inputMethod, inputMethodEngine, InputMethodExtensionContext } from '@kit.IMEKit';
 import { display } from '@kit.ArkUI';
-import { ConfigurationConstant, Configuration, EnvironmentCallback, Want } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, ConfigurationConstant, Configuration, EnvironmentCallback, Want } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { KeyCode, KeyEvent, Action as KeyAction } from '@kit.InputKit';
 import { vibrator } from '@kit.SensorServiceKit';
-import { KeyInput, KeyKind, Mode, Outcome, vipi, openEngine, learnedWordsFile, log, logError
-} from '../common/Engine';
-import { fileIo as fs } from '@kit.CoreFileKit';
-import { Settings, loadSettings, saveBool, saveMode, TRADITIONAL } from '../common/Prefs';
 import {
-  Action, Board, BoardListener, Layout, Shift, PICK_CHINESE, PICK_OTHER_KEYBOARD, PICK_SETTINGS, PICK_TOGGLE,
+  Cell, KeyInput, KeyKind, Mode, Outcome, TouchRect, vipi, openEngine, dataFile, learnedWordsFile, logError
+} from '../common/Engine';
+import { Settings, loadSettings, saveBool, saveMode, saveString, saveStrings, FUZZY, LARGE_LAYOUT, THEME, TRADITIONAL
+} from '../common/Prefs';
+import { Dictation, DictationListener, VoiceState } from './Dictation';
+import {
+  Action, Board, BoardListener, Layout, Mic, Shift, PICK_CHINESE, PICK_OTHER_KEYBOARD, PICK_SETTINGS, PICK_TOGGLE,
   PICK_TRADITIONAL, PICK_VIEN
 } from './Board';
 
 /** Lớp Canvas của trang bàn phím; trang đăng ký khi đã sẵn sàng. */
 export interface KeyboardView {
   draw: (staticLayer: boolean, dynamicLayer: boolean) => void;
+  showSettings: (show: boolean) => void;
 }
 
 const PREVIEW_ALL: inputMethodEngine.Range = { start: -1, end: -1 };
 const HAPTIC = 'haptic.clock.timer';
+const SUGGEST_FILES: string[] = [
+  'SuggestEN.bin', 'SuggestNN.bin', 'SuggestVI.bin', 'SuggestVINN.bin', 'keep-words.txt', 'keep-words-chat.txt'
+];
+/** Chữ trước con trỏ giữ cho bộ gợi ý, và phần cuối của nó mà đầu ngữ cảnh phải nằm trong (như bản Android). */
+const CONTEXT_CHARS = 600;
+const CONTEXT_KEEP = 400;
+const FULL_STOPS = '.。';
 
 /**
  * Bàn phím ViPi cho HarmonyOS. Lõi Rust quyết định chữ; ở đây chỉ đổi kết quả thành thao tác trên ô nhập:
@@ -27,7 +37,7 @@ const HAPTIC = 'haptic.clock.timer';
  * - Tiếng Trung: pinyin đang gõ là chữ tạm (gạch chân) trong ô nhập nếu ô hỗ trợ, nếu không thì hiện ở đầu
  *   thanh ứng viên; chọn chữ Hán thì thay chỗ pinyin.
  */
-class KeyboardController implements BoardListener {
+class KeyboardController implements BoardListener, DictationListener {
   private ctx: InputMethodExtensionContext | undefined = undefined;
   private panel: inputMethodEngine.Panel | undefined = undefined;
   private client: inputMethodEngine.InputClient | undefined = undefined;
@@ -49,18 +59,37 @@ class KeyboardController implements BoardListener {
   /** Con trỏ về đầu ô ngay sau phím vừa gõ: có thể app đã xoá ô, phím sau kiểm tra lại (syncWithField). */
   private maybeEmptied: boolean = false;
   private hapticFailed: boolean = false;   // tiến trình bàn phím không gọi được dịch vụ rung: thôi hỏi mỗi phím
-  private settingsReadAt: number = 0;
   private fieldReadable: boolean = false;  // ô nhập này đã từng trả lại chữ quanh con trỏ
   private lastSpaceAt: number = 0;
   private systemDark: boolean = false;
   private hapticPreset: boolean = false;
   private hardwareConsumed: Set<number> = new Set<number>();
-  private learnedClearedAt: number = -1;
   private largeSplit: boolean = true;
   private envCallback: number = -1;
   private redrawStatic: boolean = false;
   private redrawDynamic: boolean = false;
   private redrawQueued: boolean = false;
+
+  /** Chữ trước con trỏ theo các lần sửa của chính bàn phím; đọc lại từ ô khi con trỏ dời hoặc đã ngừng gõ. */
+  private before: string = '';
+  private checkTimer: number = -1;
+  private suggestOk: boolean = false;
+  private suggestAsked: boolean = false;
+  private suggestsHere: boolean = false;
+  private shown: boolean = false;
+  private words: Cell[] = [];
+  private wordsDirty: boolean = false;
+  /** Chữ vừa chèn bởi lần tự sửa gần nhất: Backspace ngay sau đó trả lại từ đã gõ. */
+  private corrected: string = '';
+  private touchKeys: TouchRect[] = [];
+
+  private readonly dictation: Dictation = new Dictation(this);
+  private voiceFixed: string = '';
+  private voiceOpen: string = '';
+  private voiceNeedsSpace: boolean = false;
+  private voiceMidSentence: boolean = false;
+  private voiceMessage: string = '';
+  private voiceMessageTimer: number = -1;
 
   constructor() {
     this.board = new Board(this);
@@ -83,12 +112,14 @@ class KeyboardController implements BoardListener {
   }
 
   onDestroy(): void {
+    this.dictation.cancel();
     const ima = inputMethodEngine.getInputMethodAbility();
     ima.off('inputStart');
     ima.off('inputStop', this.onInputStop);
     ima.off('keyboardShow');
     ima.off('keyboardHide');
     ima.off('discardTypingText');
+    ima.off('securityModeChange');
     const delegate = inputMethodEngine.getKeyboardDelegate();
     delegate.off('selectionChange');
     delegate.off('editorAttributeChanged');
@@ -157,6 +188,7 @@ class KeyboardController implements BoardListener {
 
   // ô nhập rời bộ gõ: giữ bàn phím và lõi (nạp lại tốn thời gian), chỉ bỏ phần đang gõ dở
   private readonly onInputStop = (): void => {
+    this.stopVoice();
     this.previewActive = false;
     this.pattern = -1;
     vipi.cancel();
@@ -169,8 +201,8 @@ class KeyboardController implements BoardListener {
     const ima = inputMethodEngine.getInputMethodAbility();
     ima.on('inputStart', (kb: inputMethodEngine.KeyboardController, client: inputMethodEngine.InputClient) => {
       this.keyboard = kb;
+      this.stopVoice();
       this.client = client;
-      this.reloadSettings();
       try {
         this.startInput(client.getEditorAttributeSync());
       } catch (e) {
@@ -180,12 +212,21 @@ class KeyboardController implements BoardListener {
     ima.on('inputStop', this.onInputStop);
     ima.on('keyboardShow', () => {
       this.hapticFailed = false;   // thử lại một lần mỗi lần hiện bàn phím
-      this.reloadSettings();
+      this.shown = true;
       this.redraw(true);
+      this.warmSuggest();
     });
     ima.on('keyboardHide', () => {
+      this.shown = false;
+      this.stopVoice();
+      this.view?.showSettings(false);
       this.board.reset();
       this.endComposition();
+      vipi.suggestHide();
+      this.corrected = '';
+    });
+    ima.on('securityModeChange', () => {
+      this.hapticFailed = false;
     });
     ima.on('discardTypingText', () => this.endComposition());
 
@@ -201,14 +242,17 @@ class KeyboardController implements BoardListener {
         this.updateShift();
         return;
       }
-      if (oldBegin === newBegin && oldEnd === newEnd) {
+      if (oldBegin === newBegin && oldEnd === newEnd || this.dictation.state !== VoiceState.IDLE && this.atOwnText()) {
         return;
       }
+      this.stopVoice();
       this.endComposition();
       this.updateShift();
+      this.readField();
     });
     delegate.on('editorAttributeChanged', (attr: inputMethodEngine.EditorAttribute) => {
       if (attr.inputPattern !== this.pattern) {
+        this.stopVoice();
         this.startInput(attr);
         return;
       }
@@ -259,6 +303,9 @@ class KeyboardController implements BoardListener {
       p === inputMethodEngine.PATTERN_DATETIME || p === inputMethodEngine.PATTERN_PASSWORD_NUMBER ||
       p === inputMethodEngine.PATTERN_NUMBER_DECIMAL || p === inputMethodEngine.PATTERN_ONE_TIME_CODE;
     this.passthrough = password || numeric || !this.engineOk;
+    this.suggestsHere = !this.passthrough && p !== inputMethodEngine.PATTERN_EMAIL && p !== inputMethodEngine.PATTERN_URI &&
+      p !== inputMethodEngine.PATTERN_USER_NAME;
+    this.corrected = '';
     this.autoCapAllowed = !password && !numeric && p !== inputMethodEngine.PATTERN_EMAIL &&
       p !== inputMethodEngine.PATTERN_URI && p !== inputMethodEngine.PATTERN_USER_NAME;
     this.enterType = attr.enterKeyType;
@@ -272,6 +319,7 @@ class KeyboardController implements BoardListener {
     this.board.shift = Shift.OFF;
     this.refresh(vipi.state());
     this.updateShift();
+    this.readField();
   }
 
   private actionFor(type: number): Action {
@@ -294,41 +342,25 @@ class KeyboardController implements BoardListener {
 
   // MARK: - Cài đặt
 
-  private reloadSettings(force: boolean = false): void {
+  /** Cài đặt nằm trong sandbox của bàn phím và chỉ bàn phím sửa (SettingsPanel), nên đọc lúc khởi động và sau mỗi lần sửa. */
+  private reloadSettings(): void {
     if (this.ctx === undefined) {
       return;
     }
-    const now = Date.now();
-    if (!force && now - this.settingsReadAt < 500) {
-      return;   // inputStart và keyboardShow tới liền nhau: đọc file một lần
-    }
-    this.settingsReadAt = now;
     try {
-      this.settings = loadSettings(this.ctx, true);
+      this.settings = loadSettings(this.ctx);
     } catch (e) {
       logError(`cannot read settings: ${JSON.stringify(e)}`);
     }
     const s = this.settings;
     if (this.engineOk) {
-      const file = learnedWordsFile(this.ctx);
-      if (s.learnedClearedAt !== this.learnedClearedAt) {
-        this.learnedClearedAt = s.learnedClearedAt;
-        // app cài đặt không thấy file của bàn phím (khác sandbox), chỉ ghi lúc bấm Clear: file cũ hơn mốc đó thì
-        // xoá (nạp file kể cả khi đang tắt học từ; cùng đường dẫn thì lần configure sau không đọc lại file)
-        try {
-          if (fs.accessSync(file) && fs.statSync(file).mtime * 1000 < s.learnedClearedAt) {
-            vipi.configure(s.modernTone, s.spellCheck, s.restore, s.fullWidth, s.traditional, true, file, s.fuzzy);
-            vipi.clearLearned();
-          }
-        } catch (e) {
-          logError(`cannot check learned words: ${JSON.stringify(e)}`);
-        }
-      }
-      vipi.configure(s.modernTone, s.spellCheck, s.restore, s.fullWidth, s.traditional, s.learn, file, s.fuzzy);
+      vipi.configure(s.modernTone, s.spellCheck, s.restore, s.fullWidth, s.traditional, s.learn,
+        learnedWordsFile(this.ctx), s.fuzzy);
       if (vipi.state().mode !== s.mode) {
         vipi.setMode(s.mode);
       }
     }
+    vipi.suggestOptions(s.suggestions, s.autoCorrect);
     this.board.keyPopup = s.keyPopup;
     this.board.fullWidth = s.fullWidth;
     this.board.traditional = s.traditional;
@@ -340,6 +372,60 @@ class KeyboardController implements BoardListener {
     }
     this.applyTheme();
     this.refresh(vipi.state());
+    this.scheduleWords();
+  }
+
+  get currentSettings(): Settings {
+    return this.settings;
+  }
+
+  changeBool(key: string, on: boolean): void {
+    if (this.ctx !== undefined) {
+      saveBool(this.ctx, key, on);
+      this.reloadSettings();
+    }
+  }
+
+  changeTheme(value: string): void {
+    if (this.ctx !== undefined) {
+      saveString(this.ctx, THEME, value);
+      this.reloadSettings();
+    }
+  }
+
+  changeLargeLayout(value: string): void {
+    if (this.ctx !== undefined) {
+      saveString(this.ctx, LARGE_LAYOUT, value);
+      this.reloadSettings();
+    }
+  }
+
+  changeFuzzy(id: string, on: boolean): void {
+    if (this.ctx !== undefined) {
+      const list = this.settings.fuzzy.filter((x: string) => x !== id);
+      if (on) {
+        list.push(id);
+      }
+      saveStrings(this.ctx, FUZZY, list);
+      this.reloadSettings();
+    }
+  }
+
+  clearLearned(): void {
+    vipi.clearLearned();
+  }
+
+  closeSettings(): void {
+    this.view?.showSettings(false);
+  }
+
+  /** Chế độ cơ bản (mặc định của HarmonyOS): không rung, không micro. */
+  get basicMode(): boolean {
+    try {
+      return inputMethodEngine.getInputMethodAbility().getSecurityMode() === inputMethodEngine.SecurityMode.BASIC;
+    } catch (e) {
+      return true;
+    }
   }
 
   private applyTheme(): void {
@@ -374,6 +460,8 @@ class KeyboardController implements BoardListener {
       return;
     }
     vipi.cancel();
+    this.before = '';
+    this.dropWords();
     this.refresh(vipi.state());
   }
 
@@ -382,6 +470,7 @@ class KeyboardController implements BoardListener {
     if (client === undefined) {
       return;
     }
+    this.stopVoice();
     this.syncWithField(client);
     this.lastOwnEdit = Date.now();
     try {
@@ -389,6 +478,21 @@ class KeyboardController implements BoardListener {
         this.deliver(client, key);
         this.updateShift();
         return;
+      }
+      // Backspace ngay sau một lần tự sửa lỗi gõ: trả lại từ đã gõ và giữ nó (lõi không biết lần sửa này)
+      const corrected = this.corrected;
+      this.corrected = '';
+      if (corrected.length > 0) {
+        const typed = key.kind === KeyKind.BACKSPACE ? vipi.suggestUndo(this.context()) : '';
+        if (typed.length > 0) {
+          this.replace(client, corrected.length, typed);
+          vipi.cancel();
+          this.refresh(vipi.state());
+          this.updateShift();
+          this.scheduleWords();
+          return;
+        }
+        vipi.suggestForgetCorrection();
       }
       const before = this.last.mode;
       const wasComposing = this.last.composingChinese;
@@ -402,10 +506,28 @@ class KeyboardController implements BoardListener {
         this.updateShift(key);
         return;
       }
+      // tiếng Anh, phím kết thúc từ: chữ sẽ thay cho từ gõ lệch phím, quyết định trên cả từ
+      const end = this.breakText(key);
+      let fix = '';
+      let typed = '';
+      if (this.suggestOk && end.length > 0 && before === Mode.ENGLISH && this.suggestsHere) {
+        if (this.wordsDirty || (vipi.suggestCorrection().length > 0 && !vipi.suggestIsCurrent(this.context()))) {
+          this.updateWords();
+        }
+        fix = vipi.suggestCorrection();
+        typed = vipi.suggestShown();
+      }
       const r = vipi.handleKey(key.kind, key.text);
+      this.trackWord(key);
       if (key.kind === KeyKind.BACKSPACE && r.hasEdit) {
         // Backspace ngay sau một lần tự đổi: trả lại chữ trước đó (lõi đã về chế độ cũ)
         this.replace(client, r.backspaces, r.insert);
+      } else if (before === Mode.ENGLISH && fix.length > 0 && !r.hasEdit) {
+        // lõi có sửa gì (tự đổi sang tiếng Việt, gõ tắt) thì lõi thắng; không thì mới tới lượt sửa lỗi gõ
+        this.replace(client, typed.length, fix);
+        this.deliver(client, key);
+        vipi.suggestDidCorrect(typed, fix + end);
+        this.corrected = fix + end;
       } else if (before === Mode.CHINESE) {
         this.applyChinese(client, key, r, wasComposing);
       } else {
@@ -419,6 +541,28 @@ class KeyboardController implements BoardListener {
       logError(`key: ${JSON.stringify(e)}`);
     }
     this.updateShift(key);
+    this.scheduleWords();
+  }
+
+  /** Chữ của một phím kết thúc từ mà tự sửa lỗi gõ nhận (dấu cách và dấu câu), rỗng nếu không phải. */
+  private breakText(key: KeyInput): string {
+    if (key.kind === KeyKind.SPACE) {
+      return ' ';
+    }
+    return key.kind === KeyKind.TEXT && key.text.length === 1 && '.,?!;:'.includes(key.text) ? key.text : '';
+  }
+
+  private trackWord(key: KeyInput): void {
+    if (!this.suggestOk) {
+      return;
+    }
+    if (key.kind === KeyKind.TEXT && /^[A-Za-z]$/.test(key.text)) {
+      vipi.suggestLetter(key.text, key.x, key.y);
+    } else if (key.kind === KeyKind.BACKSPACE) {
+      vipi.suggestBackspace();
+    } else {
+      vipi.suggestEndWord();
+    }
   }
 
   /** Enter của ô này mở địa chỉ hoặc tìm kiếm (nút Go / Search, ô URL). */
@@ -465,10 +609,16 @@ class KeyboardController implements BoardListener {
   private replace(client: inputMethodEngine.InputClient, backspaces: number, insert: string): void {
     if (backspaces > 0) {
       client.deleteForwardSync(backspaces);
+      this.before = this.before.slice(0, Math.max(0, this.before.length - backspaces));
     }
     if (insert.length > 0) {
-      client.insertTextSync(insert);
+      this.insert(client, insert);
     }
+  }
+
+  private insert(client: inputMethodEngine.InputClient, text: string): void {
+    client.insertTextSync(text);
+    this.before += text;
   }
 
   private commitChinese(client: inputMethodEngine.InputClient, text: string): void {
@@ -482,7 +632,7 @@ class KeyboardController implements BoardListener {
         this.dropPreview(client, e as BusinessError);
       }
     }
-    client.insertTextSync(text);
+    this.insert(client, text);
   }
 
   private showPreedit(client: inputMethodEngine.InputClient, preedit: string): void {
@@ -525,7 +675,7 @@ class KeyboardController implements BoardListener {
   private deliver(client: inputMethodEngine.InputClient, key: KeyInput): void {
     switch (key.kind) {
       case KeyKind.TEXT:
-        client.insertTextSync(key.text);
+        this.insert(client, key.text);
         break;
       case KeyKind.SPACE:
         this.space(client);
@@ -534,14 +684,14 @@ class KeyboardController implements BoardListener {
         if (this.enterType >= 2 && this.enterType <= 7) {
           client.sendKeyFunction(this.enterType).catch((e: BusinessError) => logError(`enter: ${e.code}`));
         } else {
-          client.insertTextSync('\n');
+          this.insert(client, '\n');
         }
         break;
       case KeyKind.BACKSPACE:
-        client.deleteForwardSync(1);
+        this.replace(client, 1, '');
         break;
       case KeyKind.TAB:
-        client.insertTextSync('\t');
+        this.insert(client, '\t');
         break;
       case KeyKind.LEFT:
         client.moveCursorSync(inputMethodEngine.Direction.CURSOR_LEFT);
@@ -569,13 +719,12 @@ class KeyboardController implements BoardListener {
     if (this.settings.doubleSpace && now - this.lastSpaceAt < 600) {
       const before = client.getForwardSync(2);
       if (before.length === 2 && before[1] === ' ' && /[\p{L}\p{N}]/u.test(before[0])) {
-        client.deleteForwardSync(1);
-        client.insertTextSync('. ');
+        this.replace(client, 1, '. ');
         this.lastSpaceAt = 0;
         return;
       }
     }
-    client.insertTextSync(' ');
+    this.insert(client, ' ');
     this.lastSpaceAt = now;
   }
 
@@ -584,6 +733,7 @@ class KeyboardController implements BoardListener {
     if (client === undefined || !this.engineOk) {
       return;
     }
+    this.stopVoice();
     this.lastOwnEdit = Date.now();
     try {
       const r = vipi.selectCandidate(index);
@@ -610,11 +760,334 @@ class KeyboardController implements BoardListener {
       const text = index === 0 ? this.last.keys : word;
       this.replace(client, word.length, text + ' ');
       vipi.cancel();
+      this.dropWords();
       this.refresh(vipi.state());
     } catch (e) {
       logError(`suggestion: ${JSON.stringify(e)}`);
     }
     this.updateShift();
+    this.scheduleWords();
+  }
+
+  // MARK: - Gợi ý từ, tự sửa lỗi gõ, vùng chạm theo câu (như ViPiInputMethod.kt)
+
+  /** Ngữ cảnh cho bộ gợi ý: ô dài thì bắt đầu ở đầu một câu, để đầu ngữ cảnh không trượt sau mỗi phím. */
+  private context(): string {
+    const t = this.before;
+    if (t.length < CONTEXT_CHARS) {
+      return t;
+    }
+    const from = t.length - CONTEXT_KEEP;
+    for (let i = from; i < t.length; i++) {
+      if (t[i - 1] === '\n' || (t[i - 1] === ' ' && '.!?'.includes(t[i - 2]))) {
+        return t.substring(i);
+      }
+    }
+    for (let i = from; i < t.length; i++) {
+      if (t[i - 1] === ' ') {
+        return t.substring(i);
+      }
+    }
+    return t.substring(from);
+  }
+
+  /** Ô nhận phím không đồng bộ: chỉ đọc nó khi con trỏ vừa dời hay đã ngừng gõ một lúc. */
+  private readField(): void {
+    const client = this.client;
+    if (client === undefined || this.passthrough || this.previewActive) {
+      return;
+    }
+    try {
+      const now = client.getForwardSync(CONTEXT_CHARS);
+      const same = this.before.length >= CONTEXT_CHARS ? this.before.endsWith(now) : this.before === now;
+      if (!same) {
+        this.before = now;
+        this.scheduleWords();
+      }
+    } catch (e) {
+      // ô tự vẽ không cho đọc: dùng chữ bàn phím tự nhớ
+    }
+  }
+
+  private scheduleWords(): void {
+    if (this.checkTimer >= 0) {
+      clearTimeout(this.checkTimer);
+    }
+    this.checkTimer = setTimeout(() => {
+      this.checkTimer = -1;
+      if (this.dictation.state === VoiceState.IDLE) {
+        this.readField();
+      }
+    }, 350);
+    if (this.wordsDirty) {
+      return;
+    }
+    this.wordsDirty = true;
+    vipi.suggestInvalidate();
+    setTimeout(() => {
+      if (this.wordsDirty) {
+        this.updateWords();
+        this.showWords();
+      }
+    }, 0);
+  }
+
+  private updateWords(): void {
+    this.wordsDirty = false;
+    const mode = this.last.mode;
+    if (!this.suggestOk || this.client === undefined || !this.suggestsHere || mode === Mode.CHINESE ||
+      this.dictation.state !== VoiceState.IDLE || (!this.settings.suggestions && !this.settings.autoCorrect)) {
+      this.words = [];
+      vipi.suggestEndWord();
+      return;
+    }
+    const english = mode === Mode.ENGLISH;
+    this.words = vipi.suggestUpdate(this.context(), english, english ? '' : this.last.keys, this.board.shift !== Shift.OFF);
+  }
+
+  private showWords(): void {
+    this.board.setWords(this.last.mode === Mode.CHINESE || !this.suggestsHere ? [] : this.words);
+  }
+
+  private dropWords(): void {
+    vipi.suggestEndWord();
+    this.words = [];
+    this.showWords();
+  }
+
+  onWord(index: number): void {
+    const client = this.client;
+    if (client === undefined || !this.suggestOk || index >= this.words.length) {
+      return;
+    }
+    if (this.wordsDirty || !vipi.suggestIsCurrent(this.context())) {
+      this.updateWords();
+      this.showWords();
+      return;
+    }
+    const cell = this.words[index];
+    this.lastOwnEdit = Date.now();
+    this.corrected = '';
+    vipi.suggestForgetCorrection();
+    if (cell.quoted) {
+      vipi.suggestKeep();
+      this.onKey(new KeyInput(KeyKind.SPACE));
+      return;
+    }
+    this.replace(client, cell.next ? 0 : vipi.suggestShown().length, cell.text + ' ');
+    this.lastSpaceAt = Date.now();
+    vipi.cancel();
+    this.dropWords();
+    this.refresh(vipi.state());
+    this.updateShift();
+    this.scheduleWords();
+  }
+
+  onTouchPick(x: number, y: number, index: number): number {
+    return !this.suggestOk || this.wordsDirty || !this.suggestsHere ? index : vipi.suggestPick(x, y, index);
+  }
+
+  onTouchKeys(keys: TouchRect[]): void {
+    this.touchKeys = keys;
+    vipi.suggestKeys(keys);
+  }
+
+  /** Mô hình (65 MB, ánh xạ vào bộ nhớ) chỉ được chép và đọc sau khi bàn phím đã hiện, ở luồng nền. */
+  private async openSuggest(): Promise<void> {
+    if (this.ctx === undefined || this.suggestAsked) {
+      return;
+    }
+    this.suggestAsked = true;
+    try {
+      let dir = '';
+      for (const name of SUGGEST_FILES) {
+        const path = await dataFile(this.ctx, 'suggest', name);
+        dir = path.substring(0, path.lastIndexOf('/'));
+      }
+      vipi.suggestOpen(dir);
+      vipi.suggestOptions(this.settings.suggestions, this.settings.autoCorrect);
+      vipi.suggestKeys(this.touchKeys);
+      this.suggestOk = true;
+    } catch (e) {
+      this.suggestAsked = false;
+      logError(`suggestions: ${(e as Error).message}`);
+    }
+  }
+
+  private async warm(): Promise<void> {
+    await this.openSuggest();
+    if (!this.suggestOk || !this.shown || (!this.settings.suggestions && !this.settings.autoCorrect)) {
+      return;
+    }
+    const first = this.last.mode === Mode.VIETNAMESE;
+    for (const vietnamese of [first, !first]) {
+      if (await vipi.suggestWarm(vietnamese)) {
+        this.scheduleWords();
+      }
+    }
+  }
+
+  private warmSuggest(): void {
+    this.warm().catch((e: Error) => logError(`suggestions: ${e.message}`));
+  }
+
+  // MARK: - Gõ bằng giọng nói
+
+  onVoice(): void {
+    if (this.dictation.state !== VoiceState.IDLE) {
+      this.dictation.stop();
+      return;
+    }
+    if (this.ctx === undefined || this.client === undefined || this.passthrough) {
+      return;
+    }
+    if (this.basicMode) {
+      this.tell('Turn on full experience mode for ViPi in Settings');
+      return;
+    }
+    if (!this.microphoneAllowed()) {
+      const want: Want = {
+        bundleName: this.ctx.applicationInfo.name, abilityName: 'EntryAbility', parameters: { microphone: true }
+      };
+      this.ctx.startAbility(want).catch((e: BusinessError) => {
+        logError(`microphone: ${e.code} ${e.message}`);
+        this.tell('Open ViPi and allow the microphone');
+      });
+      return;
+    }
+    this.endComposition();
+    const chinese = this.last.mode === Mode.CHINESE;
+    this.readField();
+    const before = this.before;
+    const end = before.length > 0 ? before[before.length - 1] : '';
+    this.voiceFixed = '';
+    this.voiceOpen = '';
+    this.voiceNeedsSpace = !chinese && end.length > 0 && end.trim().length > 0 && !'([{"\'“‘/@#'.includes(end);
+    this.voiceMidSentence = !chinese && !this.atSentenceStart(this.voiceNeedsSpace ? before + ' ' : before);
+    this.tell('');
+    this.dictation.start(this.ctx, chinese ? (this.settings.traditional ? 'zh-Hant' : 'zh-Hans') : 'vi');
+  }
+
+  private microphoneAllowed(): boolean {
+    try {
+      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+      return abilityAccessCtrl.createAtManager().checkAccessTokenSync(info.appInfo.accessTokenId, 'ohos.permission.MICROPHONE') ===
+        abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+    } catch (e) {
+      logError(`microphone: ${JSON.stringify(e)}`);
+      return false;
+    }
+  }
+
+  private atSentenceStart(before: string): boolean {
+    if (before.length === 0 || before.endsWith('\n')) {
+      return true;
+    }
+    if (!before.endsWith(' ')) {
+      return false;
+    }
+    const t = before.trimEnd();
+    return t.length === 0 || '.!?。！？'.includes(t[t.length - 1]);
+  }
+
+  private lead(text: string): string {
+    if (text.length === 0) {
+      return text;
+    }
+    const start = this.voiceMidSentence ? text[0].toLowerCase() + text.substring(1) : text;
+    return this.voiceNeedsSpace ? ' ' + start : start;
+  }
+
+  onVoiceText(fixedText: string, openText: string): void {
+    const client = this.client;
+    if (client === undefined) {
+      return;
+    }
+    let fixed = fixedText;
+    let open = openText;
+    if (fixed.length === 0) {
+      open = this.lead(open);
+    } else {
+      fixed = this.lead(fixed);
+    }
+    if (this.enterSubmitsSearch()) {
+      if (fixed.length > 0 && FULL_STOPS.includes(fixed[fixed.length - 1])) {
+        open = fixed[fixed.length - 1] + open;
+        fixed = fixed.substring(0, fixed.length - 1);
+      }
+      if (open.length > 0 && FULL_STOPS.includes(open[open.length - 1])) {
+        open = open.substring(0, open.length - 1);
+      }
+    }
+    if (!fixed.startsWith(this.voiceFixed)) {
+      return;
+    }
+    const next = fixed.substring(this.voiceFixed.length) + open;
+    const old = this.voiceOpen;
+    let same = 0;
+    while (same < old.length && same < next.length && old[same] === next[same]) {
+      same++;
+    }
+    this.lastOwnEdit = Date.now();
+    try {
+      this.replace(client, old.length - same, next.substring(same));
+    } catch (e) {
+      logError(`voice: ${JSON.stringify(e)}`);
+    }
+    this.voiceFixed = fixed;
+    this.voiceOpen = open;
+  }
+
+  onVoiceState(state: VoiceState): void {
+    this.showVoice();
+    if (state === VoiceState.IDLE) {
+      this.updateShift();
+      this.scheduleWords();
+    } else if (state === VoiceState.STARTING) {
+      this.dropWords();
+    }
+  }
+
+  onVoiceProblem(message: string): void {
+    this.tell(message);
+  }
+
+  private tell(message: string): void {
+    if (this.voiceMessageTimer >= 0) {
+      clearTimeout(this.voiceMessageTimer);
+      this.voiceMessageTimer = -1;
+    }
+    this.voiceMessage = message;
+    this.showVoice();
+    if (message.length > 0) {
+      this.voiceMessageTimer = setTimeout(() => {
+        this.voiceMessageTimer = -1;
+        this.voiceMessage = '';
+        this.showVoice();
+      }, 5000);
+    }
+  }
+
+  private showVoice(): void {
+    const state = this.dictation.state;
+    const on = this.engineOk && !this.passthrough && this.settings.voice;
+    this.board.mic = !on ? Mic.HIDDEN : state === VoiceState.IDLE ? Mic.READY : Mic.ON;
+    this.board.message = !on ? '' : state === VoiceState.IDLE ? this.voiceMessage :
+      state === VoiceState.STARTING ? 'Starting…' : state === VoiceState.LISTENING ? 'Listening…' : 'Finishing…';
+  }
+
+  /** Con trỏ vẫn ngay sau chữ vừa nói: thông báo tới trễ của chính lần chèn đó. */
+  private atOwnText(): boolean {
+    const tail = this.before.slice(-20);
+    try {
+      return this.client !== undefined && this.client.getForwardSync(20) === tail;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  private stopVoice(): void {
+    this.dictation.cancel();
   }
 
   onCursor(delta: number): void {
@@ -622,6 +1095,7 @@ class KeyboardController implements BoardListener {
     if (client === undefined) {
       return;
     }
+    this.stopVoice();
     this.endComposition();
     this.lastOwnEdit = Date.now();
     try {
@@ -629,6 +1103,7 @@ class KeyboardController implements BoardListener {
     } catch (e) {
       logError(`cursor: ${JSON.stringify(e)}`);
     }
+    this.scheduleWords();
   }
 
   /** Nút bảng tạm: dán (không cần quyền đọc bảng tạm). */
@@ -637,6 +1112,7 @@ class KeyboardController implements BoardListener {
     if (client === undefined) {
       return;
     }
+    this.stopVoice();
     this.endComposition();
     client.sendExtendAction(inputMethodEngine.ExtendAction.PASTE)
       .catch((e: BusinessError) => logError(`paste: ${e.code} ${e.message}`));
@@ -681,12 +1157,13 @@ class KeyboardController implements BoardListener {
         }
         break;
       case PICK_SETTINGS:
-        this.openSettings();
+        this.stopVoice();
+        this.view?.showSettings(true);
         break;
       case PICK_TRADITIONAL:
         if (this.ctx !== undefined) {
           saveBool(this.ctx, TRADITIONAL, !this.settings.traditional);
-          this.reloadSettings(true);
+          this.reloadSettings();
         }
         break;
       case PICK_OTHER_KEYBOARD:
@@ -701,11 +1178,13 @@ class KeyboardController implements BoardListener {
     if (!this.engineOk) {
       return;
     }
+    this.stopVoice();
     this.endComposition();
     vipi.setMode(mode);
     this.rememberMode(mode);
     this.refresh(vipi.state());
     this.updateShift();
+    this.scheduleWords();
   }
 
   private rememberMode(mode: Mode): void {
@@ -716,14 +1195,6 @@ class KeyboardController implements BoardListener {
     if (this.ctx !== undefined) {
       saveMode(this.ctx, mode);
     }
-  }
-
-  private openSettings(): void {
-    if (this.ctx === undefined) {
-      return;
-    }
-    const want: Want = { bundleName: this.ctx.applicationInfo.name, abilityName: 'EntryAbility' };
-    this.ctx.startAbility(want).catch((e: BusinessError) => logError(`settings: ${e.code} ${e.message}`));
   }
 
   /** Sang bàn phím đang bật tiếp theo (HarmonyOS không cho bộ gõ bên thứ ba mở bảng chọn bàn phím). */
@@ -752,6 +1223,7 @@ class KeyboardController implements BoardListener {
     }
     this.previewActive = false;
     vipi.cancel();
+    this.dropWords();
     this.refresh(vipi.state());
   }
 
@@ -764,6 +1236,8 @@ class KeyboardController implements BoardListener {
     this.board.setCandidates(composing ? r.candidates : [], composing && !this.previewActive ? r.preedit : '');
     const viet = engine && r.mode === Mode.VIETNAMESE;
     this.board.setSuggestions(viet ? r.keys : '', viet ? r.word : '');
+    this.showWords();
+    this.showVoice();
   }
 
   /** Tự viết hoa đầu câu: đầu ô nhập, sau ". ", "? ", "! " hoặc xuống dòng. */

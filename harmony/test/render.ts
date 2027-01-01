@@ -3,7 +3,7 @@
 import './mocks/skia-globals';
 import { createCanvas } from '@napi-rs/canvas';
 import * as fs from 'fs';
-import { Board, BoardListener, Layout, Shift } from '../entry/src/main/ets/ime/Board';
+import { Board, BoardListener, Layout, Mic, Shift } from '../entry/src/main/ets/ime/Board';
 import { KeyInput } from '../entry/src/main/ets/common/Engine';
 
 const SCALE = 3;
@@ -28,6 +28,7 @@ function arkCtx(ctx: any): any {
 
 const listener: BoardListener = {
   onKey: (_k: KeyInput) => {}, onPickInput: () => {}, onCandidate: () => {}, onSuggestion: () => {},
+  onWord: () => {}, onVoice: () => {}, onTouchPick: (_x: number, _y: number, i: number) => i, onTouchKeys: () => {},
   onCursor: () => {}, onPaste: () => {}, feedback: () => {}, redraw: () => {},
 };
 
@@ -84,6 +85,20 @@ render('candidate-grid-light', (b) => {
   b.chinese = true;
   b.setCandidates(['是', '时', '事', '市', '世', '式', '使', '十', '石', '实', '试', '室', '视', '食', '师', '诗', '识', '史'], '');
   b.setGridOpen(true);
+});
+
+render('words-light', (b) => {
+  b.mic = Mic.READY;
+  b.setWords([{ text: 'rhonk', quoted: true, highlighted: false, next: false }, { text: 'think', quoted: false, highlighted: true, next: false },
+    { text: 'thinking', quoted: false, highlighted: false, next: false }]);
+});
+render('listening-dark', (b) => {
+  b.mic = Mic.ON;
+  b.message = 'Listening…';
+}, true);
+render('basic-mode-light', (b) => {
+  b.mic = Mic.READY;
+  b.message = 'Turn on full experience mode for ViPi in Settings';
 });
 
 render('pura-x-max-inner-split-light', (b) => {

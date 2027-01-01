@@ -1,6 +1,6 @@
 [package]
 name = "vipi-ohos"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "NAPI bridge from the ViPi Rust core to the HarmonyOS keyboard (libvipi.so)"
@@ -11,7 +11,7 @@ name = "vipi"
 crate-type = ["cdylib"]
 
 [dependencies]
-vipi-core = { path = "../../core" }
+vipi-core = { path = "../../core", features = ["speech"] }
 napi-ohos = { version = "1.2", default-features = false, features = ["napi8"] }
 napi-derive-ohos = "1.2"
 

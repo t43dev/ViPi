@@ -10,8 +10,8 @@ Vietnamese Telex + Chinese Pinyin keyboard for macOS, iOS/iPadOS, Android and Ha
 
 ## One engine
 - Every platform runs the Rust core (`core/`): macOS and iOS through uniffi Swift bindings, Android through uniffi Kotlin, HarmonyOS through NAPI. After a deliberate behaviour change run `cd core && VIPI_GOLDEN_WRITE=1 cargo test --release --test golden -- --nocapture` and check that only the intended answers changed.
-- Suggestions and slip correction are `core/src/suggest/` on iOS and Android (HarmonyOS does not use it yet); `core/tests/suggest.rs` skips itself without the 65 MB models, which are not in git: `scripts/suggest-models.sh`. Run it on the build Mac too after touching `nn.rs` (Apple devices use Accelerate there).
-- After any change under `core/`, rebuild the HarmonyOS `libvipi.so` (`scripts/harmony-native.sh`, on the build Mac; not needed for code behind the `speech` feature, which only iOS and Android turn on). The prebuilt copies in `harmony/entry/libs/` are committed and go stale silently.
+- Suggestions and slip correction are `core/src/suggest/` on iOS, Android and HarmonyOS; `core/tests/suggest.rs` skips itself without the 65 MB models, which are not in git: `scripts/suggest-models.sh`. Run it on the build Mac too after touching `nn.rs` (Apple devices use Accelerate there).
+- After any change under `core/`, rebuild the HarmonyOS `libvipi.so` (`scripts/harmony-native.sh`, needs an OpenHarmony SDK; also for the `speech` feature). The prebuilt copies in `harmony/entry/libs/` are committed and go stale silently.
 - `site/app.js` ports the Telex rules of `core/src/telex.rs`: update it with the engine and redeploy (`scripts/site.sh deploy`).
 - Before changing any auto-switch heuristic, run the dictionary sweep (`core/tests/sweep.rs`, `VIPI_SWEEP_WORDS=<file> cargo test --release --test sweep -- --ignored --nocapture`) and compare with the previous commit in a `git worktree`.
 
@@ -24,7 +24,7 @@ Vietnamese Telex + Chinese Pinyin keyboard for macOS, iOS/iPadOS, Android and Ha
 ## Platform rules
 - **Android has no INTERNET permission and no updater** (Google Play policy; only VIBRATE, and RECORD_AUDIO for voice typing). Do not add either. One build, no flavors. Play bundle: `scripts/android-play.sh`.
 - Bump `versionCode` for every new test or store build; the settings screen shows it.
-- **HarmonyOS:** the keyboard (`InputMethodExtensionAbility`) runs in its own sandbox, so it never sees the settings app's files. App-written settings go through a data group (`dataGroupId` in `Prefs`, `dataGroupIds` in `module.json5`); the keyboard can only read it, so keyboard-owned data (`vipi-state`, `pinyin-user.json`) stays private. The group ID in the code is a placeholder until AGC issues the real one.
+- **HarmonyOS 7.0 and later only** (`compatibleSdkVersion` "26.0.0"). The keyboard (`InputMethodExtensionAbility`) and the app have separate sandboxes, so every typing setting lives inside the keyboard (`SettingsPanel.ets`); do not bring back a data group, it needs Huawei's approval. Microphone, vibration and opening the app work only in full experience mode: everything else must keep working in basic mode.
 - HarmonyOS build, signing and device tests happen on the build Mac with DevEco Studio, not on Linux; Linux only has the Node tests (`scripts/harmony-test.sh`).
 - **macOS, iOS, notarization and TestFlight builds run on the build Mac** (`scripts/mac-release.sh`, `scripts/ios-testflight.sh`), not in CI; CI is only a compile check on an older SDK. Do not hold a release for a queued CI run.
 

@@ -324,6 +324,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyasr"
+version = "0.1.0"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -341,11 +345,12 @@ version = "0.4.0"
 dependencies = [
  "memmap2",
  "serde_json",
+ "tinyasr",
 ]
 
 [[package]]
 name = "vipi-ohos"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "napi-build-ohos",
  "napi-derive-ohos",
