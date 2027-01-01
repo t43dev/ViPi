@@ -11,18 +11,18 @@ Vietnamese Telex + Chinese Pinyin keyboard for macOS, iOS/iPadOS, Android and Ha
 ## One engine
 - Every platform runs the Rust core (`core/`): macOS and iOS through uniffi Swift bindings, Android through uniffi Kotlin, HarmonyOS through NAPI. After a deliberate behaviour change run `cd core && VIPI_GOLDEN_WRITE=1 cargo test --release --test golden -- --nocapture` and check that only the intended answers changed.
 - Suggestions and slip correction are `core/src/suggest/` on iOS and Android (HarmonyOS does not use it yet); `core/tests/suggest.rs` skips itself without the 65 MB models, which are not in git: `scripts/suggest-models.sh`. Run it on the build Mac too after touching `nn.rs` (Apple devices use Accelerate there).
-- After any change under `core/`, rebuild the HarmonyOS `libvipi.so` (`scripts/harmony-native.sh`, on the build Mac; not needed for code behind the `speech` feature, which only iOS turns on). The prebuilt copies in `harmony/entry/libs/` are committed and go stale silently.
+- After any change under `core/`, rebuild the HarmonyOS `libvipi.so` (`scripts/harmony-native.sh`, on the build Mac; not needed for code behind the `speech` feature, which only iOS and Android turn on). The prebuilt copies in `harmony/entry/libs/` are committed and go stale silently.
 - `site/app.js` ports the Telex rules of `core/src/telex.rs`: update it with the engine and redeploy (`scripts/site.sh deploy`).
 - Before changing any auto-switch heuristic, run the dictionary sweep (`core/tests/sweep.rs`, `VIPI_SWEEP_WORDS=<file> cargo test --release --test sweep -- --ignored --nocapture`) and compare with the previous commit in a `git worktree`.
 
-- Voice typing (iOS) records through WebKit inside the keyboard, which Apple does not document: check it on a real phone after every iOS update and before every release. How it works and its memory limits: `docs/development.md`.
+- Voice typing on Android: `android/test/emu/voice.py` (clips instead of the microphone). On iOS it records through WebKit inside the keyboard, which Apple does not document: check it on a real phone after every iOS update and before every release. How it works and its memory limits: `docs/development.md`.
 
 ## Git habits
 - **Never `git stash`** in this repo: work is often uncommitted in the tree across sessions. Use a worktree.
 - Commit with explicit paths (`git commit -- <paths>`) and check `git diff --cached --stat` first: a bare `git commit` takes whatever is already staged.
 
 ## Platform rules
-- **Android has no INTERNET permission and no updater** (Google Play policy; only VIBRATE). Do not add either. One build, no flavors. Play bundle: `scripts/android-play.sh`.
+- **Android has no INTERNET permission and no updater** (Google Play policy; only VIBRATE, and RECORD_AUDIO for voice typing). Do not add either. One build, no flavors. Play bundle: `scripts/android-play.sh`.
 - Bump `versionCode` for every new test or store build; the settings screen shows it.
 - **HarmonyOS:** the keyboard (`InputMethodExtensionAbility`) runs in its own sandbox, so it never sees the settings app's files. App-written settings go through a data group (`dataGroupId` in `Prefs`, `dataGroupIds` in `module.json5`); the keyboard can only read it, so keyboard-owned data (`vipi-state`, `pinyin-user.json`) stays private. The group ID in the code is a placeholder until AGC issues the real one.
 - HarmonyOS build, signing and device tests happen on the build Mac with DevEco Studio, not on Linux; Linux only has the Node tests (`scripts/harmony-test.sh`).

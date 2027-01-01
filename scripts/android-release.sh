@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Phát hành bàn phím Android: build APK bản release ký bằng khoá trong .env (ANDROID_KEYSTORE…), kiểm chữ ký,
-# rồi đưa lên GitHub release android-v<version> dạng pre-release (bản Mac vẫn là "Latest", trình cập nhật Mac
+# rồi đưa lên GitHub release android-v<version> không đặt làm Latest (bản Mac vẫn là "Latest", trình cập nhật Mac
 # chỉ nhận release có DMG nên không bị ảnh hưởng).
 # Dùng: scripts/android-release.sh 0.1.1      (versionName trong android/app/build.gradle.kts phải khớp,
 #        tag android-v0.1.1 phải trỏ đúng commit HEAD)
@@ -23,8 +23,8 @@ mkdir -p build
 cp "$APK" "build/ViPi-android-$VERSION.apk"
 ls -la "build/ViPi-android-$VERSION.apk"
 
-gh release view "$TAG" -R t43dev/ViPi >/dev/null 2>&1 || gh release create "$TAG" -R t43dev/ViPi --verify-tag --prerelease \
-  --title "ViPi for Android $VERSION (beta)" --notes-file "${NOTES:-/dev/null}"
+gh release view "$TAG" -R t43dev/ViPi >/dev/null 2>&1 || gh release create "$TAG" -R t43dev/ViPi --verify-tag --latest=false \
+  --title "ViPi for Android $VERSION" --notes-file "${NOTES:-/dev/null}"
 gh release upload "$TAG" "build/ViPi-android-$VERSION.apk" -R t43dev/ViPi --clobber
 echo "uploaded to release $TAG"
 /opt/t43net/site/dl/publish.sh "$PWD/build/ViPi-android-$VERSION.apk" | tail -3

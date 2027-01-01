@@ -17,10 +17,10 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
-import android.widget.Toast
 import dev.t43.vipi.core.InputMode
 import dev.t43.vipi.core.KeyInput
 import dev.t43.vipi.core.KeyOutcome
+import dev.t43.vipi.core.SpeechText
 import dev.t43.vipi.core.SuggestCell
 import dev.t43.vipi.core.TouchKeyRect
 import dev.t43.vipi.core.ViPiComposer
@@ -35,7 +35,7 @@ import dev.t43.vipi.core.ViPiSuggest
  * - Gợi ý từ, tự sửa lỗi gõ, vùng chạm theo câu (Việt · Anh): ViPiSuggest của lõi, như KeyboardViewController.swift.
  *   Mọi lời gọi ở luồng chính, trừ chép dữ liệu và làm nóng mô hình (SuggestData.worker).
  */
-class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
+class ViPiInputMethod : InputMethodService(), KeyboardView.Listener, Dictation.Listener {
     private lateinit var prefs: Prefs
     private var composer: ViPiComposer? = null
     private var keyboard: KeyboardView? = null
@@ -52,6 +52,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
     private var debugReceiver: BroadcastReceiver? = null
     private var debug = false
+    private var player: android.media.MediaPlayer? = null
     private val main = Handler(Looper.getMainLooper())
 
     // gợi ý từ, tự sửa lỗi gõ, vùng chạm theo câu: null tới khi dữ liệu đã chép xong (SuggestData)
@@ -67,6 +68,12 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
     private var touchKeys: List<TouchKeyRect> = emptyList()
     private var windowShown = false
     private var hasSelection = false
+    private val dictation by lazy { Dictation(applicationContext, this) }
+    private var voiceFixed = ""
+    private var voiceNeedsSpace = false
+    private var voiceMidSentence = false
+    private var voiceMessage: String? = null
+    private val clearVoiceMessage = Runnable { voiceMessage = null; refreshUi() }
     /** Chữ vừa chèn bởi lần tự sửa gần nhất (từ sửa + dấu cách / dấu câu): Backspace ngay sau đó trả lại từ đã gõ. */
     private var correctedText: String? = null
     // cài đặt đổi khi bàn phím đang mở (màn hình cài đặt cùng tiến trình): áp ngay
@@ -90,6 +97,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
+        dictation.cancel()
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefsListener)
         main.removeCallbacksAndMessages(null)
         suggest = null   // không destroy(): một lượt làm nóng ở luồng nền có thể còn đang dùng nó
@@ -171,7 +179,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
                 InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
             )
         hasSelection = info.initialSelStart != info.initialSelEnd
-        if (!restarting) { composer?.cancel(); dropSuggestions() }
+        if (!restarting) { stopVoice(); composer?.cancel(); dropSuggestions() }
         scheduleSuggestions()
     }
 
@@ -207,6 +215,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        stopVoice()
         keyboard?.reset()
         endComposition()
         super.onFinishInputView(finishingInput)
@@ -256,6 +265,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
     /** `x`, `y`: chỗ chạm của phím chữ trên bàn phím ảo (NaN với bàn phím thật), cho tự sửa lỗi gõ. */
     private fun handleKey(key: KeyInput, x: Float, y: Float) {
         val ic = currentInputConnection ?: return
+        stopVoice()
         syncWithField(ic)
         val c = composer
         lastOwnEdit = SystemClock.uptimeMillis()
@@ -490,6 +500,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
         val c = composer ?: return
         val s = suggest ?: return
         val ic = currentInputConnection ?: return
+        stopVoice()
         if (index >= words.size) return
         val ctx = readContext(ic)
         if (wordsDirty || !s.isCurrent(ctx)) {
@@ -663,6 +674,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
 
     override fun onClipPaste(text: String) {
         val ic = currentInputConnection ?: return
+        stopVoice()
         endComposition()
         lastOwnEdit = SystemClock.uptimeMillis()
         ic.commitText(text, 1)
@@ -681,10 +693,77 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onVoice() {
-        Toast.makeText(this, "Voice typing is coming soon", Toast.LENGTH_SHORT).show()
+        if (dictation.state != Dictation.State.IDLE) { dictation.stop(); return }
+        val c = composer ?: return
+        val ic = currentInputConnection ?: return
+        if (passthrough) return
+        if (!Dictation.allowed(this)) {
+            startActivity(Intent(this, MicrophoneActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        main.removeCallbacks(clearVoiceMessage)
+        voiceMessage = null
+        endComposition()
+        val chinese = c.mode() == InputMode.CHINESE
+        val before = ic.getTextBeforeCursor(200, 0)?.toString() ?: ""
+        voiceFixed = ""
+        voiceNeedsSpace = !chinese && before.isNotEmpty() && !before.last().isWhitespace() && before.last() !in "([{\"'“‘/@#"
+        voiceMidSentence = !chinese && !atSentenceStart(if (voiceNeedsSpace) "$before " else before)
+        dictation.start(if (!chinese) "vi" else if (prefs.traditional) "zh-Hant" else "zh-Hans")
+    }
+
+    private fun stopVoice() {
+        if (dictation.state == Dictation.State.IDLE) return
+        lastOwnEdit = SystemClock.uptimeMillis()
+        currentInputConnection?.finishComposingText()
+        dictation.cancel()
+    }
+
+    override fun onDictationState(state: Dictation.State) {
+        refreshUi()
+        if (state == Dictation.State.IDLE) { updateShift(); scheduleSuggestions() }
+    }
+
+    override fun onDictationProblem(problem: Dictation.Problem) {
+        voiceMessage = problem.message
+        refreshUi()
+        main.postDelayed(clearVoiceMessage, 4000)
+    }
+
+    override fun onDictationText(text: SpeechText) {
+        val ic = currentInputConnection ?: return
+        var fixed = text.fixed
+        var open = text.open
+        if (fixed.isEmpty()) open = lead(open) else fixed = lead(fixed)
+        if (enterSubmitsSearch) {
+            if (fixed.isNotEmpty() && fixed.last() in FULL_STOPS) { open = fixed.last() + open; fixed = fixed.dropLast(1) }
+            if (open.isNotEmpty() && open.last() in FULL_STOPS) open = open.dropLast(1)
+        }
+        if (!fixed.startsWith(voiceFixed)) return
+        lastOwnEdit = SystemClock.uptimeMillis()
+        ic.beginBatchEdit()
+        val more = fixed.substring(voiceFixed.length)
+        if (more.isNotEmpty()) ic.commitText(more, 1)
+        ic.setComposingText(open, 1)
+        if (open.isEmpty() || dictation.state == Dictation.State.FINISHING && text.open.isEmpty()) ic.finishComposingText()
+        ic.endBatchEdit()
+        voiceFixed = fixed
+    }
+
+    private fun lead(text: String): String {
+        if (text.isEmpty()) return text
+        val start = if (voiceMidSentence) text[0].lowercase() + text.substring(1) else text
+        return if (voiceNeedsSpace) " $start" else start
+    }
+
+    private fun atSentenceStart(before: String): Boolean {
+        if (before.isEmpty() || before.last() == '\n') return true
+        if (before.last() != ' ') return false
+        return before.trimEnd().lastOrNull()?.let { it in ".!?。！？" } ?: true
     }
 
     override fun onCursor(delta: Int) {
+        stopVoice()
         endComposition()
         sendDownUpKeyEvents(if (delta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
         scheduleSuggestions()
@@ -719,6 +798,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
 
     private fun setMode(mode: InputMode, manual: Boolean) {
         val c = composer ?: return
+        stopVoice()
         endComposition()
         c.setMode(mode)
         if (manual) c.pauseAutoSwitch()
@@ -748,7 +828,16 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
             kb.setCandidates(emptyList())
             kb.setSuggestions("", "")
             kb.setWords(emptyList())
+            kb.voice = KeyboardView.Voice.HIDDEN
+            kb.barMessage = null
             return
+        }
+        kb.voice = if (!prefs.voice) KeyboardView.Voice.HIDDEN else if (dictation.state == Dictation.State.IDLE) KeyboardView.Voice.READY else KeyboardView.Voice.ON
+        kb.barMessage = when (dictation.state) {
+            Dictation.State.IDLE -> voiceMessage
+            Dictation.State.STARTING -> "Starting…"
+            Dictation.State.LISTENING -> "Listening…"
+            Dictation.State.FINISHING -> "Finishing…"
         }
         val mode = knownMode ?: c.mode()
         kb.mode = mode
@@ -792,6 +881,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
         // nhớ cũng phải bỏ, không thì từ sau bị tính dính vào nó. Tự xoá lùi về đầu ô thì lõi đã trống sẵn, bỏ cũng vậy.
         val emptied = ours && candidatesStart < 0 && oldSelStart > 0 && newSelStart == 0 && newSelEnd == 0
         if (leftComposing || movedByUser || emptied) {
+            stopVoice()
             endComposition()
             updateShift()
             scheduleSuggestions()
@@ -849,6 +939,8 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
             override fun onReceive(c: Context, i: Intent) {
                 // "--es set <khoá>=true|false": đổi một cài đặt bật/tắt (kiểm thử gợi ý từ, tự sửa)
                 i.getStringExtra("set")?.split("=")?.takeIf { it.size == 2 }?.let { (k, v) -> prefs.set(k, v == "true") }
+                i.getStringExtra("voiceClip")?.let { dictation.testClip = it.takeIf(String::isNotEmpty)?.let { path -> java.io.File(path) } }
+                i.getStringExtra("play")?.let { player?.release(); player = android.media.MediaPlayer().apply { setDataSource(it); prepare(); start() } }
                 val ic = currentInputConnection
                 val text = (ic?.getTextBeforeCursor(2000, 0)?.toString() ?: "") + "|" + (ic?.getTextAfterCursor(2000, 0)?.toString() ?: "")
                 val wi = keyboard?.rootWindowInsets
@@ -861,7 +953,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
                 Log.i("ViPiKeys", "begin " + i.getStringExtra("id") + "\ninsets " + ins + "\n" + (keyboard?.describeKeys() ?: ""))
                 keyboard?.describeRects()?.takeIf { it.isNotEmpty() }?.let { Log.i("ViPiKeys", it) }
                 Log.i("ViPiKeys", "field " + text.replace("\n", "⏎") +
-                    "\nsuggest en=${suggest?.readyEn()} vi=${suggest?.readyVi()} here=$suggestsHere" + "\nmode " + composer?.mode())
+                    "\nsuggest en=${suggest?.readyEn()} vi=${suggest?.readyVi()} here=$suggestsHere" + "\nvoice " + dictation.state + "\nmode " + composer?.mode())
             }
         }
         val filter = IntentFilter("dev.t43.vipi.DUMP")
@@ -879,6 +971,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
     /** Bàn phím ẩn đi: hệ điều hành có thể bỏ các trang của mô hình, lần hiện sau làm nóng lại. */
     override fun onWindowHidden() {
         windowShown = false
+        stopVoice()
         suggest?.let { it.coolDown(); it.reset() }
         words = emptyList()
         wordsDirty = false
@@ -891,6 +984,7 @@ class ViPiInputMethod : InputMethodService(), KeyboardView.Listener {
         /** Chữ trước con trỏ đọc mỗi lần tính gợi ý, và phần cuối của nó mà đầu ngữ cảnh phải nằm trong (readContext). */
         const val CONTEXT_CHARS = 600
         const val CONTEXT_KEEP = 400
+        const val FULL_STOPS = ".。"
     }
 }
 

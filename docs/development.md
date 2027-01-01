@@ -85,6 +85,8 @@ A keyboard may use about 177 MB (iPhone 16, iOS 27). The recognizer needs about 
 
 `VIPI_SPEECH_MODELS=<dir> cargo test --release --features speech --test speech` tests it (skipped without the models); the ignored `accuracy` test scores a folder of clips. A debug build of the keyboard plays the audio file named by the App Group setting `voiceTestClip` in place of the microphone.
 
+Android has the same voice typing (`Dictation.kt`): `AudioRecord` with the `VOICE_RECOGNITION` source on one thread, `ViPiSpeech` on another, the open words as composing text. `SpeechData.kt` copies a language's model (`scripts/speech-models.sh`, packaged from `build/speech`) to `files/speech-<versionCode>/` the first time it is used. A keyboard cannot ask for a permission, so the first tap opens `MicrophoneActivity`, which only shows Android's question and closes. 64-bit phones only; the 32-bit ARM library needs `+neon` to build. Four threads instead of two: on a Snapdragon 888 the recognizer works for 60-75% of the time someone speaks and keeps up, and on its four small cores alone it falls at most 1.4 s behind.
+
 `ios/project.yml` is the XcodeGen spec; the `.xcodeproj`, Info.plists, entitlements and `ios/Core/` are generated and not in git. The keyboard works fully without Full Access; Full Access only enables vibration and voice typing. Settings go from the app to the keyboard through the App Group `group.dev.t43.vipi`, which the keyboard can only read.
 
 ## Website

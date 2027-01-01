@@ -9,6 +9,7 @@ NONCE = 0
 RESULTS = []
 CELLS = []     # word suggestion cells of the last dump: (text, flags), flags from "q" quoted, "h" highlighted, "n" next word
 RECTS = {}     # drawn key rectangles of the last dump: name -> (left, top, right, bottom), screen px
+VOICE = ""     # voice typing state of the last dump: IDLE, STARTING, LISTENING, FINISHING
 SUGGEST = ""   # "en=true vi=true here=true": models warmed, suggestions on in this field
 
 
@@ -37,7 +38,7 @@ def dump():
         if i >= 0 and re.search(r"ViPiKeys: ?mode [A-Z]+\s*$", out[i:], re.M):
             out = out[i:]
             break
-    global SUGGEST
+    global SUGGEST, VOICE
     keys, field, mode = {}, None, None
     CELLS.clear()
     RECTS.clear()
@@ -55,6 +56,8 @@ def dump():
             RECTS.setdefault(name, tuple(float(v) for v in box))
         elif body.startswith("suggest "):
             SUGGEST = body[8:].strip()
+        elif body.startswith("voice "):
+            VOICE = body[6:].strip()
         elif body.startswith("field "):
             field = body[6:]
         elif len(p) == 3 and p[1].lstrip("-").isdigit() and p[2].lstrip("-").isdigit():

@@ -2,18 +2,14 @@
 
 What changed in each ViPi release. Download the latest from [Releases](../../releases/latest).
 
-## Unreleased
-
-### Changed
-- **iPhone and iPad: voice typing leaves out the closing full stop in search and address fields.**
-
-## iPhone and iPad 0.1.5 · 2027-01-01
+## iPhone and iPad 0.1.6, Android 0.5.0 · 2027-01-01
 
 ### Added
-- **iPhone and iPad: voice typing.** Turn it on in ViPi, then tap the microphone above the keys and speak: Vietnamese while typing Vietnamese and English, Chinese while typing Chinese. The text appears as you talk, without leaving the app you are in. It runs on the device (speech recognition from [TinyASR](https://github.com/dkaraush/tinyasr)) and needs Full Access and the microphone.
+- **Voice typing on iPhone, iPad and Android.** Tap the microphone above the keys and speak: Vietnamese while typing Vietnamese and English, Chinese while typing Chinese. The text appears as you talk, with punctuation, without leaving the app you are in. It runs on the device (speech recognition from [TinyASR](https://github.com/dkaraush/tinyasr)); your voice is not saved or sent anywhere.
   - English words inside Vietnamese speech (deploy, server, budget, iPhone) are expected and spelled as English.
-  - Quiet speech, and speech from further away, is heard better.
-  - The last words are in place almost as soon as you tap stop.
+  - Any key, leaving the app or 30 seconds of silence stops it. In search and address fields the closing full stop is left out.
+  - iPhone and iPad: turn it on in ViPi first; it needs Full Access and the microphone.
+  - Android: the phone asks for the microphone the first time. 64-bit phones only. The app grows by about 75 MB.
 
 ## 0.5.10 · 2026-12-28
 

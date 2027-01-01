@@ -7,6 +7,7 @@ use tinyasr::{Event, Models, Options, Session, Word};
 
 const LOAN_WORDS: &str = include_str!("speech-words.txt");
 const LOAN_WORD_SCORE: f32 = 1.0;
+const THREADS: usize = if cfg!(target_os = "android") { 4 } else { 2 };
 
 const LEVEL: f32 = 0.9;
 const FIRST_PEAK: f32 = 0.02;
@@ -57,7 +58,7 @@ impl Recognizer {
                     Ok(m) => m,
                     Err(e) => return drop(ready.send(Err(e.to_string()))),
                 };
-                models.set_threads(2);
+                models.set_threads(THREADS);
                 if let Err(e) = Session::new(&models, &language, options()) {
                     return drop(ready.send(Err(e)));
                 }

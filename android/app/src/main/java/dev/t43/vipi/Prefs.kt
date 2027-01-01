@@ -39,6 +39,7 @@ class Prefs(context: Context) {
     val suggestions get() = bool(SUGGESTIONS, true)
     /** Tự sửa lỗi chạm lệch phím, và vùng chạm theo câu. */
     val autoCorrect get() = bool(AUTO_CORRECT, true)
+    val voice get() = SpeechData.supported && bool(VOICE, true)
     var largeLayout: KeyboardView.LargeLayout
         get() = runCatching { KeyboardView.LargeLayout.valueOf(sp.getString(LARGE_LAYOUT, null) ?: "") }.getOrDefault(KeyboardView.LargeLayout.SPLIT)
         set(v) = sp.edit().putString(LARGE_LAYOUT, v.name).apply()
@@ -67,5 +68,6 @@ class Prefs(context: Context) {
         const val LARGE_LAYOUT = "largeLayout"
         const val SUGGESTIONS = "suggestions"
         const val AUTO_CORRECT = "autoCorrect"
+        const val VOICE = "voiceTyping"
     }
 }

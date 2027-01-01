@@ -99,6 +99,12 @@ class SettingsActivity : Activity() {
             })
         }
 
+        if (SpeechData.supported) {
+            section(root, "Voice")
+            root.addView(toggle("Voice typing", Prefs.VOICE, true,
+                "Tap the microphone above the keys and speak: Vietnamese while typing Vietnamese and English, Chinese while typing Chinese. Your voice becomes text on this phone; ViPi does not save it or send it anywhere. The first time, Android asks for the microphone."))
+        }
+
         section(root, "Appearance")
         root.addView(RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL

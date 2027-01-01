@@ -22,7 +22,7 @@ Upload `build/vipi-pepk.zip`. This cannot be changed once a release reaches open
 
 Short description:
 
-> Type Vietnamese with Telex and Chinese with Pinyin on one private keyboard.
+> Type or speak Vietnamese and Chinese on one private keyboard: Telex and Pinyin.
 
 Full description:
 
@@ -35,6 +35,9 @@ Type Telex and ViPi tells the two languages apart as you go: treen becomes trên
 CHINESE PINYIN
 Tap the globe key for Pinyin, with a large word list and suggestions that follow what you have just typed. Choose Simplified or Traditional characters, turn on fuzzy Pinyin for sounds you mix up, and use full-width punctuation. Words you pick can come first next time.
 
+VOICE TYPING ON YOUR PHONE
+Tap the microphone above the keys and speak: Vietnamese while typing Vietnamese and English, Chinese while typing Chinese. The text appears as you talk, with punctuation. Your voice is turned into text on your phone and is never saved or sent anywhere. Android asks for the microphone the first time; without it everything else works.
+
 MADE FOR YOUR PHONE
 • Hold a key on the top row for its number
 • Clipboard history that keeps your last 6 items for one hour
@@ -42,7 +45,7 @@ MADE FOR YOUR PHONE
 • On an unfolded phone or a tablet, split the keyboard around the fold, keep it in the middle, or float it anywhere
 
 YOUR TYPING STAYS ON YOUR PHONE
-ViPi has no internet permission, so it cannot send what you type anywhere. There are no accounts, ads or analytics. Learned words and clipboard history stay on your phone.
+ViPi has no internet permission, so it cannot send what you type or say anywhere. There are no accounts, ads or analytics. Learned words and clipboard history stay on your phone.
 
 FREE AND OPEN SOURCE
 ViPi is free software under GPL-3.0. Read the code at github.com/t43dev/ViPi.
@@ -54,7 +57,7 @@ To start, open ViPi, tap Turn on ViPi in Settings, then Switch to ViPi. Android 
 
 Short description:
 
-> Gõ tiếng Việt kiểu Telex và tiếng Trung Pinyin trên một bàn phím riêng tư.
+> Gõ hoặc nói tiếng Việt và tiếng Trung trên một bàn phím riêng tư.
 
 Full description:
 
@@ -67,6 +70,9 @@ Cứ gõ Telex, ViPi tự phân biệt hai thứ tiếng: treen thành trên, c�
 TIẾNG TRUNG PINYIN
 Chạm phím quả địa cầu để gõ Pinyin, với kho từ lớn và gợi ý theo những gì vừa gõ. Chọn chữ Giản thể hoặc Phồn thể, bật Pinyin gần đúng cho những âm hay nhầm, và dùng dấu câu toàn khổ. Từ đã chọn có thể được ưu tiên ở lần sau.
 
+GÕ BẰNG GIỌNG NÓI NGAY TRÊN MÁY
+Chạm micro phía trên hàng phím rồi nói: tiếng Việt khi đang gõ Việt và Anh, tiếng Trung khi đang gõ tiếng Trung. Chữ hiện ra trong lúc nói, có dấu câu. Giọng nói được chuyển thành chữ ngay trên điện thoại, không lưu lại và không gửi đi đâu. Android hỏi quyền micro ở lần đầu; không cho phép thì các phần khác vẫn dùng bình thường.
+
 HỢP VỚI ĐIỆN THOẠI CỦA BẠN
 • Giữ một phím ở hàng trên cùng để gõ số
 • Lịch sử bảng tạm giữ 6 mục gần nhất trong một giờ
@@ -74,7 +80,7 @@ HỢP VỚI ĐIỆN THOẠI CỦA BẠN
 • Trên điện thoại mở gập hoặc máy tính bảng: tách đôi bàn phím quanh nếp gấp, đặt ở giữa, hoặc thả nổi ở bất kỳ đâu
 
 NHỮNG GÌ BẠN GÕ Ở LẠI TRÊN MÁY
-ViPi không có quyền truy cập Internet nên không thể gửi đi những gì bạn gõ. Không tài khoản, không quảng cáo, không thống kê. Từ đã học và lịch sử bảng tạm chỉ nằm trên điện thoại của bạn.
+ViPi không có quyền truy cập Internet nên không thể gửi đi những gì bạn gõ hay nói. Không tài khoản, không quảng cáo, không thống kê. Từ đã học và lịch sử bảng tạm chỉ nằm trên điện thoại của bạn.
 
 MIỄN PHÍ VÀ MÃ NGUỒN MỞ
 ViPi là phần mềm tự do theo giấy phép GPL-3.0. Xem mã nguồn tại github.com/t43dev/ViPi.
@@ -86,7 +92,7 @@ ViPi là phần mềm tự do theo giấy phép GPL-3.0. Xem mã nguồn tại g
 
 Short description:
 
-> 在同一个私密键盘上，用 Telex 输入越南语，用拼音输入中文。
+> 在同一个私密键盘上输入或说出越南语和中文：Telex、拼音、语音输入。
 
 Full description:
 
@@ -99,6 +105,9 @@ ViPi 是为每天使用越南语、中文和英语的人设计的键盘。
 中文拼音
 点按地球键即可输入拼音，词库丰富，并根据刚输入的内容给出建议。可选简体或繁体，为容易混淆的读音开启模糊拼音，并使用全角标点。选过的词下次可以优先显示。
 
+手机端语音输入
+点按按键上方的麦克风即可说话：输入越南语和英语时识别越南语，输入中文时识别中文。文字边说边出现并带标点。语音在您的手机上转换为文字，不会保存，也不会发送到任何地方。首次使用时 Android 会询问麦克风权限；不允许也不影响其他功能。
+
 为手机而设计
 • 长按第一排按键输入数字
 • 剪贴板历史保留最近 6 项，时长一小时
@@ -106,7 +115,7 @@ ViPi 是为每天使用越南语、中文和英语的人设计的键盘。
 • 在展开的折叠屏或平板上，可将键盘分开放在折痕两侧、居中，或浮动到任意位置
 
 输入内容只留在手机上
-ViPi 没有联网权限，无法将您输入的内容发送到任何地方。没有账户、广告或统计。学习的词语和剪贴板历史只保存在您的手机上。
+ViPi 没有联网权限，无法将您输入或说出的内容发送到任何地方。没有账户、广告或统计。学习的词语和剪贴板历史只保存在您的手机上。
 
 免费开源
 ViPi 是遵循 GPL-3.0 的自由软件。源代码：github.com/t43dev/ViPi。
@@ -140,10 +149,10 @@ First release on Google Play. Vietnamese Telex and Chinese Pinyin on one keyboar
 | Financial features | None |
 | Government app | No |
 | Advertising ID | No |
-| Data safety | "Does your app collect or share any of the required user data types?" No. ViPi has no internet permission and nothing leaves the device |
+| Data safety | "Does your app collect or share any of the required user data types?" No. ViPi has no internet permission and nothing leaves the device; the microphone is used only for voice typing, on the device, and no audio is kept |
 
 ## Notes for app review
 
 ```
-ViPi is an input method. To use it: open ViPi, tap "Turn on ViPi in Settings", enable ViPi, return, tap "Switch to ViPi", then type in the "Try it here" field. No account or login is needed. The app has no INTERNET permission. Learned words and clipboard history stay in private app storage on the device.
+ViPi is an input method. To use it: open ViPi, tap "Turn on ViPi in Settings", enable ViPi, return, tap "Switch to ViPi", then type in the "Try it here" field. No account or login is needed. The app has no INTERNET permission. Voice typing: tap the microphone at the right of the bar above the keys, allow the microphone, speak Vietnamese, tap the red button; the sound is turned into text on the device and not kept. Learned words and clipboard history stay in private app storage on the device.
 ```

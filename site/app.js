@@ -72,7 +72,7 @@
       const android = newest(/^android-v\d/, '.apk');
       if (mac) for (const el of $$('[data-version="mac"]')) el.textContent = 'Version ' + mac.version;
       if (android) {
-        for (const el of $$('[data-version="android"]')) el.textContent = `Version ${android.version} beta`;
+        for (const el of $$('[data-version="android"]')) el.textContent = `Version ${android.version}`;
         for (const a of $$('[data-apk]')) a.href = android.url;
       }
     })

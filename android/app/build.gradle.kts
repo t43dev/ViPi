@@ -14,8 +14,8 @@ android {
         applicationId = "dev.t43.vipi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.4.0"
+        versionCode = 23
+        versionName = "0.5.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
@@ -52,7 +52,7 @@ dependencies {
 // Lõi Rust (../../core): thư viện .so cho từng ABI bằng cargo-ndk, và mã Kotlin sinh bằng uniffi.
 // Dữ liệu bộ gõ (../../Resources) được chép vào assets lúc build, không lưu hai lần trong git.
 val coreDir = rootProject.file("../core")
-val coreSources = fileTree(coreDir) { include("src/**", "Cargo.toml", "Cargo.lock", "uniffi.toml") }
+val coreSources = fileTree(coreDir) { include("src/**", "vendor/**", "Cargo.toml", "Cargo.lock", "uniffi.toml") }
 
 abstract class CargoNdkTask : DefaultTask() {
     @get:InputFiles abstract val sources: ConfigurableFileCollection
@@ -66,13 +66,19 @@ abstract class CargoNdkTask : DefaultTask() {
     fun build() {
         val out = outputDir.get().asFile
         out.deleteRecursively()
-        exec.exec {
-            workingDir(crateDir.get())
-            environment("ANDROID_NDK_HOME", ndkDir.get())
-            // thư viện được phát hành công khai: không để lộ đường dẫn của máy build
-            environment("RUSTFLAGS", "--remap-path-prefix=${System.getProperty("user.home")}=/home --remap-path-prefix=${File(crateDir.get()).parent}=/vipi")
-            commandLine(listOf("cargo", "ndk") + abis.get().flatMap { listOf("-t", it) } +
-                listOf("-o", out.absolutePath, "build", "--release", "--features", "uniffi"))
+        // thư viện được phát hành công khai: không để lộ đường dẫn của máy build
+        val flags = "--remap-path-prefix=${System.getProperty("user.home")}=/home --remap-path-prefix=${File(crateDir.get()).parent}=/vipi"
+        // armeabi-v7a: mã NEON của tinyasr cần bật neon (NDK cũng mặc định bật từ r21)
+        val (arm32, others) = abis.get().partition { it == "armeabi-v7a" }
+        for ((targets, extra) in listOf(others to "", arm32 to " -C target-feature=+neon")) {
+            if (targets.isEmpty()) continue
+            exec.exec {
+                workingDir(crateDir.get())
+                environment("ANDROID_NDK_HOME", ndkDir.get())
+                environment("RUSTFLAGS", flags + extra)
+                commandLine(listOf("cargo", "ndk") + targets.flatMap { listOf("-t", it) } +
+                    listOf("-o", out.absolutePath, "build", "--release", "--features", "uniffi,speech"))
+            }
         }
     }
 }
@@ -89,11 +95,11 @@ abstract class UniffiBindgenTask : DefaultTask() {
         out.deleteRecursively()
         val crate = crateDir.get()
         // uniffi đọc mô tả giao diện từ thư viện chưa strip (bản debug cho máy build)
-        exec.exec { workingDir(crate); commandLine("cargo", "build", "--features", "uniffi") }
+        exec.exec { workingDir(crate); commandLine("cargo", "build", "--features", "uniffi,speech") }
         val lib = listOf("so", "dylib").map { File(crate, "target/debug/libvipi_core.$it") }.first { it.exists() }
         exec.exec {
             workingDir(crate)
-            commandLine("cargo", "run", "--features", "bindgen", "--bin", "uniffi-bindgen", "--", "generate",
+            commandLine("cargo", "run", "--features", "bindgen,speech", "--bin", "uniffi-bindgen", "--", "generate",
                 "--library", lib.absolutePath, "--language", "kotlin", "--no-format", "--out-dir", out.absolutePath)
         }
     }
@@ -119,14 +125,22 @@ val suggestModels = providers.environmentVariable("VIPI_SUGGEST_MODELS").map { F
     .orElse(rootProject.layout.projectDirectory.dir("../build/suggest").asFile).get()
 val suggestModelFiles = listOf("SuggestEN.bin", "SuggestNN.bin", "SuggestVI.bin", "SuggestVINN.bin")
 
+val speechModels = providers.environmentVariable("VIPI_SPEECH_MODELS").map { File(it) }
+    .orElse(rootProject.layout.projectDirectory.dir("../build/speech").asFile).get()
+val speechModelFiles = listOf("vi.tzf", "zh.tzf", "silero_vad.onnx")
+
 val vipiAssets = tasks.register<Sync>("vipiAssets") {
     val models = suggestModels
     val names = suggestModelFiles
+    val voices = speechModels
+    val voiceNames = speechModelFiles
     doFirst {
         val missing = names.filter { !File(models, it).isFile }
         if (missing.isNotEmpty()) throw GradleException(
             "Word suggestion models missing in $models: ${missing.joinToString()}. Run scripts/suggest-models.sh " +
                 "from the repository root (or set VIPI_SUGGEST_MODELS to a directory that has them).")
+        if (voiceNames.any { !File(voices, it).isFile }) throw GradleException(
+            "Speech models missing in $voices. Run scripts/speech-models.sh from the repository root (or set VIPI_SPEECH_MODELS).")
     }
     from(rootProject.file("../Resources")) {
         include("vietnamese-syllables.txt", "pinyin-words.bin", "pinyin-abbrev.bin", "bigram.bin", "s2t.bin",
@@ -136,6 +150,7 @@ val vipiAssets = tasks.register<Sync>("vipiAssets") {
     // gợi ý từ: chép ra filesDir ở luồng nền (SuggestData.kt), cùng các danh sách giữ nguyên
     from(models) { include(names); into("suggest") }
     from(rootProject.file("../Resources")) { include("keep-words.txt", "keep-words-chat.txt"); into("suggest") }
+    from(voices) { include(voiceNames); into("speech") }
     into(layout.buildDirectory.dir("generated/vipiAssets"))
 }
 

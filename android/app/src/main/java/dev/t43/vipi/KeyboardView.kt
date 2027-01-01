@@ -79,6 +79,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     companion object {
         private val WHITESPACE = Regex("\\s+")
+        private const val STOP_RED = 0xFFE5322D.toInt()
         const val PICK_VIEN = 0
         const val PICK_CHINESE = 1
         const val PICK_OTHER_KEYBOARD = 2
@@ -94,6 +95,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     enum class Shift { OFF, ONCE, LOCK }
     enum class Action { RETURN, SEND, SEARCH, GO, NEXT, DONE }
     enum class Theme { SYSTEM, LIGHT, DARK }
+    enum class Voice { HIDDEN, READY, ON }
     /** Màn ≥ 600 dp (máy gập mở, tablet): tách đôi hai bên bản lề, một khối rộng ở giữa, hay bàn phím nổi. */
     enum class LargeLayout { SPLIT, WIDE, FLOATING }
     private enum class Form { PHONE, SPLIT, WIDE, FLOATING }
@@ -117,6 +119,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         set(v) { if (field != v) { field = v; dirty() } }
     var mode = InputMode.VIETNAMESE
         set(v) { if (field != v) { val old = field; field = v; if (chinese(old) != chinese(v)) crossfade(old) } }   // Việt ↔ Anh: nhãn phím không đổi
+    var voice = Voice.HIDDEN
+        set(v) { if (field != v) { field = v; dirty() } }
+    var barMessage: String? = null
+        set(v) { if (field != v) { field = v; dirty() } }
     var action = Action.RETURN
         set(v) { if (field != v) { field = v; dirty() } }
     /** Ô mật khẩu / số: chỉ tiếng Anh, menu chỉ còn bàn phím khác và cài đặt. */
@@ -939,8 +945,17 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             drawIcon(canvas, if (gridOpen) Icons.chevronUp else Icons.chevronDown, r, cy, 22f, p.icon)
             drawCandidates(canvas, p)
         } else {
-            drawIcon(canvas, Icons.mic, r, cy, 22f, p.icon, alpha = 97)   // v1: chưa có, mờ 38%
-            drawSuggestions(canvas, p)
+            if (voice != Voice.HIDDEN && barPressed == BAR_RIGHT) pressedCircle(canvas, r, cy, p)
+            if (voice == Voice.READY) drawIcon(canvas, Icons.mic, r, cy, 22f, p.icon)
+            if (voice == Voice.ON) {
+                fill.color = STOP_RED
+                canvas.drawCircle(r, cy, 13 * dp, fill)
+                fill.color = 0xFFFFFFFF.toInt()
+                canvas.drawRoundRect(r - 4.5f * dp, cy - 4.5f * dp, r + 4.5f * dp, cy + 4.5f * dp, 1.5f * dp, 1.5f * dp, fill)
+            }
+            val message = barMessage
+            if (message == null) drawSuggestions(canvas, p)
+            else drawText(canvas, message, (midL + midR) / 2, cy, 15f, p.hint, regular)
         }
     }
 
@@ -1485,7 +1500,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 when {
                     clipOpen -> if (clips.isNotEmpty()) listener.onClipClear()
                     candidates.isNotEmpty() -> gridOpen = !gridOpen
-                    else -> listener.onVoice()
+                    voice != Voice.HIDDEN -> listener.onVoice()
                 }
             }
             BAR_CLIPS -> {
