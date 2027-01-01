@@ -307,6 +307,91 @@ final class DemoTests: XCTestCase {
         if record { screenRecording() }
     }
 
+    func testVoice() throws {
+        vipi.terminate()
+        settings.terminate()
+        vipi.launchArguments = ["-clearButton"]
+        vipi.launch()
+        pause(2)
+        if env["VIPI_READY"] == nil { allowVoice() }
+        let field = vipi.descendants(matching: .any)["trial"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        pause(2)
+        if vipi.keyboards.firstMatch.exists { chooseViPi(in: vipi) }
+        let size = vipi.windows.firstMatch.frame.size
+        print("VIPI_SIZE=\(size)")
+        let mic = (env["VIPI_MIC"] ?? "396,593").split(separator: ",").compactMap { Double($0) }
+        let mode = (env["VIPI_MODE"] ?? "86,807").split(separator: ",").compactMap { Double($0) }
+        shot("keyboard")
+        for (n, clip) in (env["VIPI_CLIPS"] ?? "").split(separator: " ").enumerated() {
+            let parts = clip.split(separator: ":")
+            let chinese = parts[0].hasPrefix("zh")
+            if chinese { tap(mode[0], mode[1], in: vipi); pause(1) }
+            vipi.buttons["Clear"].tap()
+            pause(1)
+            tap(mic[0], mic[1], in: vipi)
+            pause(2.5)
+            shot("\(n)-listening")
+            print("VIPI_SPEAK=\(parts[0])")
+            let start = Date()
+            var last = ""
+            while Date().timeIntervalSince(start) < Double(parts[1])! {
+                let now = field.value as? String ?? ""
+                if now != last { last = now; print("VIPI_LIVE \(String(format: "%.1f", Date().timeIntervalSince(start))) \(now)") }
+                pause(0.3)
+            }
+            tap(mic[0], mic[1], in: vipi)
+            let stopped = Date()
+            pause(0.3)
+            while Date().timeIntervalSince(stopped) < 4 {
+                let now = field.value as? String ?? ""
+                if now != last { last = now; print("VIPI_LIVE stop+\(String(format: "%.1f", Date().timeIntervalSince(stopped))) \(now)") }
+                pause(0.2)
+            }
+            shot("\(n)-done")
+            print("VIPI_TEXT=\(parts[0]) \(field.value as? String ?? "")")
+            if chinese { tap(mode[0], mode[1], in: vipi); pause(1) }
+        }
+        vipi.buttons["Clear"].tap()
+    }
+
+    func allowVoice() {
+        let voice = vipi.switches.matching(NSPredicate(format: "label BEGINSWITH 'Voice typing'")).firstMatch
+        for _ in 0..<12 where !(voice.exists && voice.isHittable) { vipi.swipeUp(velocity: .slow); pause(0.5) }
+        XCTAssertTrue(voice.exists, vipi.debugDescription)
+        print("VIPI_VOICE_BEFORE=\(voice.value ?? "")")
+        if voice.value as? String != "1" { voice.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
+        let allow = springboard.alerts.buttons["Allow"].firstMatch
+        if allow.waitForExistence(timeout: 3) { allow.tap(); print("VIPI_MIC=asked") }
+        pause(1)
+        shot("settings")
+        for _ in 0..<12 where !vipi.buttons["Open Settings"].isHittable { vipi.swipeDown(velocity: .fast) }
+        vipi.buttons["Open Settings"].tap()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 20))
+        let keyboards = settings.descendants(matching: .any)["Keyboards"].firstMatch
+        XCTAssertTrue(keyboards.waitForExistence(timeout: 10), settings.debugDescription)
+        keyboards.tap()
+        pause(1.5)
+        for label in ["ViPi", "Allow Full Access"] {
+            let toggle = settings.switches[label].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 10), settings.debugDescription)
+            print("VIPI_BEFORE \(label)=\(toggle.value ?? "")")
+            if toggle.value as? String != "1" { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
+            pause(1)
+            for app in [settings, springboard] where app.alerts.buttons["Allow"].exists { app.alerts.buttons["Allow"].tap(); pause(1) }
+        }
+        vipi.activate()
+        pause(1.5)
+    }
+
+    func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testChinese() throws {
         for app in [vipi, settings] { app.terminate() }
         unlock()

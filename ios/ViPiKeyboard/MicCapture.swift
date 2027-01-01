@@ -69,7 +69,7 @@ final class MicCapture: NSObject {
         const post = message => webkit.messageHandlers.voice.postMessage(message);
         let beat = performance.now(), halt = () => {};
         const listen = async context => {
-          if (!clip) return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+          if (!clip) return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
           const bytes = Uint8Array.from(atob(clip), c => c.charCodeAt(0));
           const player = context.createBufferSource(), out = context.createMediaStreamDestination();
           player.buffer = await context.decodeAudioData(bytes.buffer);
