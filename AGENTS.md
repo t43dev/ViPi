@@ -25,7 +25,7 @@ Vietnamese Telex + Chinese Pinyin keyboard for macOS, iOS/iPadOS, Android and Ha
 - **Android has no INTERNET permission and no updater** (Google Play policy; only VIBRATE, and RECORD_AUDIO for voice typing). Do not add either. One build, no flavors. Play bundle: `scripts/android-play.sh`.
 - Bump `versionCode` for every new test or store build; the settings screen shows it.
 - **HarmonyOS 7.0 and later only** (`compatibleSdkVersion` "26.0.0"). The keyboard (`InputMethodExtensionAbility`) and the app have separate sandboxes, so every typing setting lives inside the keyboard (`SettingsPanel.ets`); do not bring back a data group, it needs Huawei's approval. Microphone, vibration and opening the app work only in full experience mode: everything else must keep working in basic mode.
-- HarmonyOS build, signing and device tests happen on the build Mac with DevEco Studio, not on Linux; Linux only has the Node tests (`scripts/harmony-test.sh`).
+- HarmonyOS packages are built, signed and run on a device from the build Mac with DevEco Studio 26 or later. Linux has the native library, the Node tests (`scripts/harmony-test.sh`) and a compile check against the public SDK (`scripts/harmony-build.sh`).
 - **macOS, iOS, notarization and TestFlight builds run on the build Mac** (`scripts/mac-release.sh`, `scripts/ios-testflight.sh`), not in CI; CI is only a compile check on an older SDK. Do not hold a release for a queued CI run.
 
 ## macOS test traps

@@ -1,10 +1,10 @@
 import './mocks/globals';
-import { existsSync } from 'fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
 import { handlers, security } from './mocks/ime';
 import { granted } from './mocks/ability';
 import { sound } from './mocks/audio';
 import { keyboardController } from '../entry/src/main/ets/ime/KeyboardController';
-import { KeyInput, KeyKind } from '../entry/src/main/ets/common/Engine';
+import { dataFile, KeyInput, KeyKind } from '../entry/src/main/ets/common/Engine';
 import { PICK_TOGGLE, Shift } from '../entry/src/main/ets/ime/Board';
 import v from './mocks/libvipi';
 
@@ -51,6 +51,39 @@ const ctx: any = {
 keyboardController.onCreate(ctx);
 
 let fails = 0;
+
+async function packagedFiles() {
+  const dir = `${__dirname}/fresh`;
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(`${dir}/suggest-999`, { recursive: true });
+  const names = ['a.bin', 'b.bin', 'c.bin', 'd.txt'];
+  const parts = names.map((_, i) => Buffer.alloc(1500000 * i + 7, 0).map((_, n) => (n * 31 + i * 17) & 255));
+  const pad = 4099;
+  writeFileSync(`${dir}/app.hap`, Buffer.concat(parts.flatMap((p) => [Buffer.alloc(pad, 255), p])));
+  let open = 0;
+  const fds: Record<string, number> = {};
+  const fresh: any = {
+    filesDir: dir,
+    resourceManager: {
+      getRawFdSync: (raw: string) => {
+        const i = names.indexOf(raw.split('/')[1]);
+        open++;
+        fds[raw] = openSync(`${dir}/app.hap`, 'r');
+        const offset = parts.slice(0, i).reduce((sum, p) => sum + p.length, 0) + pad * (i + 1);
+        return { fd: fds[raw], offset, length: i < 0 ? 1 << 30 : parts[i].length };
+      },
+      closeRawFdSync: (raw: string) => { closeSync(fds[raw]); open--; },
+    },
+  };
+  const paths = await Promise.all([...names, names[3]].map((n) => dataFile(fresh, 'suggest', n)));
+  expect('packaged models are copied out byte for byte', String(names.every((_, i) => readFileSync(paths[i]).equals(parts[i]))), 'true');
+  expect('copies of an older version are removed', String(existsSync(`${dir}/suggest-999`)), 'false');
+  const failed = await dataFile(fresh, 'suggest', 'missing.bin').then(() => 'no', () => 'yes');
+  expect('a copy that fails leaves no model behind', failed + existsSync(`${dir}/suggest-1000/missing.bin`), 'yesfalse');
+  expect('every package file is closed again', String(open), '0');
+  expect('no half-copied model for the good files', String(readdirSync(`${dir}/suggest-1000`).filter((n) => names.includes(n)).length), '4');
+  rmSync(dir, { recursive: true });
+}
 function start(attr: any): Client {
   const c = new Client({ inputPattern: 0, enterKeyType: 0, isTextPreviewSupported: false, ...attr });
   handlers['inputStart']({ hide: async () => {} }, c);
@@ -380,6 +413,7 @@ function tap(label: string, id = 1) { const k = keyAt(label); board.touchDown(id
     await sleep(50);
     expect('voice: the microphone is released every time', String(sound.released), '4');
   } else console.log('SKIP voice: no VIPI_CLIP or build/speech');
+  await packagedFiles();
   console.log(fails === 0 ? 'ALL PASS' : `${fails} FAILED`);
   process.exit(fails === 0 ? 0 : 1);
 })();

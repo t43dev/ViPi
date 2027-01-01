@@ -138,8 +138,12 @@ async function extractFile(ctx: common.Context, folder: string, name: string): P
   const raw = `${folder}/${name}`;
   const started = Date.now();
   const d = ctx.resourceManager.getRawFdSync(raw);
-  const error = await vipi.extract(d.fd, d.offset, d.length, path);
-  ctx.resourceManager.closeRawFdSync(raw);
+  let error = '';
+  try {
+    error = await vipi.extract(d.fd, d.offset, d.length, path);
+  } finally {
+    ctx.resourceManager.closeRawFdSync(raw);
+  }
   if (error.length > 0) {
     throw new Error(`${raw}: ${error}`);
   }
