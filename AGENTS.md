@@ -22,7 +22,7 @@ Vietnamese Telex + Chinese Pinyin keyboard for macOS, iOS/iPadOS, Android and Ha
 - Commit with explicit paths (`git commit -- <paths>`) and check `git diff --cached --stat` first: a bare `git commit` takes whatever is already staged.
 
 ## Platform rules
-- **Android has no INTERNET permission and no updater** (Google Play policy; only VIBRATE, and RECORD_AUDIO for voice typing). Do not add either. One build, no flavors. Play bundle: `scripts/android-play.sh`.
+- **Android has no INTERNET permission and no updater** (Google Play policy; only VIBRATE, and RECORD_AUDIO for voice typing). Do not add either. One build, no flavors. Built on Linux, no Mac: Play bundle `scripts/android-play.sh`.
 - Bump `versionCode` for every new test or store build; the settings screen shows it.
 - **HarmonyOS 7.0 and later only** (`compatibleSdkVersion` "26.0.0"). The keyboard (`InputMethodExtensionAbility`) and the app have separate sandboxes, so every typing setting lives inside the keyboard (`SettingsPanel.ets`); do not bring back a data group, it needs Huawei's approval. Microphone, vibration and opening the app work only in full experience mode: everything else must keep working in basic mode.
 - **HarmonyOS is built, signed and tested on Linux only** (Huawei Command Line Tools, `HARMONY_TOOLS` in `.env`): `scripts/harmony-native.sh` (library), `scripts/harmony-test.sh` (Node tests), `scripts/harmony-release.sh` (store package), the emulator in the same tools, `scripts/harmony-install.sh` (phone). No Mac, no DevEco Studio. Details: `harmony/README.md`.
