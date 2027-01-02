@@ -5,7 +5,7 @@ What changed in each ViPi release. Download the latest from [Releases](../../rel
 ## Unreleased
 
 ### Changed
-- **HarmonyOS 0.2.0, for HarmonyOS 7.0 and later:** word suggestions, slip correction and voice typing, as on Android, and every typing setting is now inside the keyboard (hold the globe key, then ViPi Settings). Voice typing and vibration need full experience mode, which you turn on for ViPi in the phone's settings.
+- **HarmonyOS 0.2.1, for HarmonyOS 7.0 and later:** word suggestions, slip correction and voice typing, as on Android, and every typing setting is now inside the keyboard (hold the globe key, then ViPi Settings). Voice typing and vibration need full experience mode, which you turn on for ViPi in the phone's settings.
 
 ## iPhone and iPad 0.1.6, Android 0.5.0 · 2027-01-01
 

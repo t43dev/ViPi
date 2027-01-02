@@ -4,7 +4,9 @@ Vietnamese Telex, English and Chinese Pinyin on one keyboard, for HarmonyOS 7.0 
 Same Rust engine as the Android, iOS and macOS versions; the keyboard is drawn on a Canvas with the same layout and
 colours as Android.
 
-Status: 0.2.0 compiles against the public 7.0 SDK and passes the tests below, **not yet run on a device**.
+Status: 0.2.1 passes the tests below and runs on the HarmonyOS 7.0 emulator with the Mate X8 screens (typing, suggestions,
+correction, settings, folding in the middle of a word, microphone permission, in basic and full experience mode).
+**Not yet confirmed on a real phone:** speech into the microphone and vibration, which the emulator does not have.
 
 ## Settings, suggestions, voice
 
@@ -48,6 +50,7 @@ Status: 0.2.0 compiles against the public 7.0 SDK and passes the tests below, **
 - Cover screen (~389 × 569 vp): phone layout with compact 42 vp keys, so the app keeps more than half the screen.
 - Inner screen unfolded (~795 × 562 vp): split keyboard, 64 vp keys, one half on each side of the hinge;
   the keyboard's settings → "Wide" puts one block in the middle instead.
+- Huawei Mate X8: cover ~362 × 782 vp, phone layout; inner ~749 × 776 vp, split with a number row.
 - Folding or unfolding resizes the keyboard (display `change` and `foldStatusChange`); the word being typed is kept.
 
 ## Install from Linux (no DevEco)
@@ -73,6 +76,10 @@ DevEco Studio only exists for Windows and macOS. From Linux, sign with an AppGal
 The build runs in a bubblewrap sandbox that cannot see the signing keys; it has network access only the first time, when
 hvigor fetches pnpm. Signing happens outside it. The result is in `/var/tmp/vipi-harmony-release/dist`
 (`HARMONY_RELEASE_DIR`). The Mac script `scripts/harmony-release-mac.sh` does the same with DevEco Studio.
+
+The same tools contain the emulator, also without a window: `emulator/Emulator -help`. It installs the unsigned HAP from
+the release build with `hdc install`; `hdc shell ime -e dev.t43.vipi [-f]` turns the keyboard on in basic or full
+experience mode.
 
 ## Build and test on Linux (no DevEco)
 

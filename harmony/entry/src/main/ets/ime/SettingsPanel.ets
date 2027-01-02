@@ -138,14 +138,14 @@ export struct SettingsPanel {
   }
 
   @Builder
-  choices(title: string, list: Choice[], current: string, pick: (value: string) => void) {
+  choices(title: string, list: Choice[], current: () => string, pick: (value: string) => void) {
     Row() {
       Text(title).fontSize(15).fontColor(css(this.palette.text)).layoutWeight(1)
       ForEach(list, (c: Choice) => {
         Text(c.label)
           .fontSize(14)
-          .fontColor(css(c.value === current ? this.palette.onContainer : this.palette.text))
-          .backgroundColor(css(c.value === current ? this.palette.container : this.palette.key))
+          .fontColor(css(c.value === current() ? this.palette.onContainer : this.palette.text))
+          .backgroundColor(css(c.value === current() ? this.palette.container : this.palette.key))
           .borderRadius(14)
           .padding({ left: 12, right: 12, top: 6, bottom: 6 })
           .margin({ left: 6 })
@@ -153,13 +153,14 @@ export struct SettingsPanel {
             pick(c.value);
             this.changed();
           })
-      }, (c: Choice) => `${c.value}${c.value === current}`)
+      }, (c: Choice) => `${c.value}${c.value === current()}`)
     }
     .width('100%')
     .padding({ top: 6, bottom: 6 })
   }
 
-  build() {
+  @Builder
+  content() {
     Column() {
       Row() {
         Text('ViPi Settings').fontSize(16).fontWeight(FontWeight.Medium).fontColor(css(this.palette.text)).layoutWeight(1)
@@ -167,7 +168,7 @@ export struct SettingsPanel {
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(css(this.palette.primary))
-          .padding({ left: 16, right: 4, top: 10, bottom: 10 })
+          .padding({ left: 16, right: 12, top: 10, bottom: 10 })
           .onClick(() => keyboardController.closeSettings())
       }
       .width('100%')
@@ -179,8 +180,8 @@ export struct SettingsPanel {
           ForEach(KEYBOARD, (row: ToggleRow) => {
             this.toggle(row)
           }, (row: ToggleRow) => row.key)
-          this.choices('Theme', THEMES, this.settings.theme, (v: string) => keyboardController.changeTheme(v))
-          this.choices('Large screens', LARGE, this.settings.largeLayout, (v: string) => keyboardController.changeLargeLayout(v))
+          this.choices('Theme', THEMES, () => this.settings.theme, (v: string) => keyboardController.changeTheme(v))
+          this.choices('Large screens', LARGE, () => this.settings.largeLayout, (v: string) => keyboardController.changeLargeLayout(v))
 
           this.section('Vietnamese')
           ForEach(VIETNAMESE, (row: ToggleRow) => {
@@ -219,7 +220,7 @@ export struct SettingsPanel {
           .width('100%')
         }
         .width('100%')
-        .padding({ bottom: 16 })
+        .padding({ right: 12, bottom: 16 })
       }
       .width('100%')
       .layoutWeight(1)
@@ -229,7 +230,15 @@ export struct SettingsPanel {
     .width('100%')
     .height('100%')
     .constraintSize({ maxWidth: 640 })
-    .padding({ left: 16, right: 16 })
+    .padding({ left: 16, right: 4 })
+  }
+
+  build() {
+    Column() {
+      this.content()
+    }
+    .width('100%')
+    .height('100%')
     .backgroundColor(css(this.palette.bg))
   }
 }
