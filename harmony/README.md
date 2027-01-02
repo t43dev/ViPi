@@ -4,7 +4,7 @@ Vietnamese Telex, English and Chinese Pinyin on one keyboard, for HarmonyOS 7.0 
 Same Rust engine as the Android, iOS and macOS versions; the keyboard is drawn on a Canvas with the same layout and
 colours as Android.
 
-Status: 0.2.1 passes the tests below and runs on the HarmonyOS 7.0 emulator with the Mate X8 screens (typing, suggestions,
+Status: 0.2.2 passes the tests below and runs on the HarmonyOS 7.0 emulator with the Mate X8 screens (typing, suggestions,
 correction, settings, folding in the middle of a word, microphone permission, in basic and full experience mode).
 **Not yet confirmed on a real phone:** speech into the microphone and vibration, which the emulator does not have.
 
