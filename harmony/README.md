@@ -60,6 +60,20 @@ DevEco Studio only exists for Windows and macOS. From Linux, sign with an AppGal
    debug profile (that certificate + that device). Put the paths in `.env` as `HARMONY_CERT` and `HARMONY_PROFILE`.
 3. `scripts/harmony-build.sh` then `scripts/harmony-install.sh`: signs, installs, enables and switches to ViPi.
 
+## Release package on Linux (no DevEco)
+
+`scripts/harmony-release.sh` builds and signs the `.app` for AppGallery with Huawei's Command Line Tools for Linux
+(26.0.1 or later, they contain the HarmonyOS SDK; the download needs a Huawei account) and Java 21. In `.env`:
+
+- `HARMONY_TOOLS`: the unpacked `command-line-tools` folder.
+- `HARMONY_SIGN_TOOLS`: a folder with `hap-sign-tool.jar` and `app_packing_tool.jar` from the public OpenHarmony SDK.
+- `HARMONY_KEYSTORE`, `HARMONY_KEYSTORE_PASSWORD`, `HARMONY_KEY_ALIAS`, `HARMONY_RELEASE_CERT`,
+  `HARMONY_RELEASE_PROFILE`, or `HARMONY_SIGNING_ENV` naming a file that sets them.
+
+The build runs in a bubblewrap sandbox that cannot see the signing keys; it has network access only the first time, when
+hvigor fetches pnpm. Signing happens outside it. The result is in `/var/tmp/vipi-harmony-release/dist`
+(`HARMONY_RELEASE_DIR`). The Mac script `scripts/harmony-release-mac.sh` does the same with DevEco Studio.
+
 ## Build and test on Linux (no DevEco)
 
 ```sh
