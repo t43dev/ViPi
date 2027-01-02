@@ -53,15 +53,13 @@ correction, settings, folding in the middle of a word, microphone permission, in
 - Huawei Mate X8: cover ~362 × 782 vp, phone layout; inner ~749 × 776 vp, split with a number row.
 - Folding or unfolding resizes the keyboard (display `change` and `foldStatusChange`); the word being typed is kept.
 
-## Install from Linux (no DevEco)
-
-DevEco Studio only exists for Windows and macOS. From Linux, sign with an AppGallery Connect debug certificate:
+## Install on a phone from Linux (no DevEco)
 
 1. `scripts/harmony-install.sh udid` with the phone plugged in (developer mode, USB debugging): register the UDID
-   in AppGallery Connect → Certificates, App IDs and Profiles → Devices.
-2. Create a debug certificate from the CSR of the key in `HARMONY_KEYSTORE`, an app ID for `dev.t43.vipi` and a
-   debug profile (that certificate + that device). Put the paths in `.env` as `HARMONY_CERT` and `HARMONY_PROFILE`.
-3. `scripts/harmony-build.sh` then `scripts/harmony-install.sh`: signs, installs, enables and switches to ViPi.
+   in AppGallery Connect → Certificates, app IDs, and profiles → Devices, and add it to the debug profile.
+2. Put the debug certificate and that profile in `.env` as `HARMONY_DEBUG_CERT` and `HARMONY_DEBUG_PROFILE`, next to the
+   settings of the release build below.
+3. `scripts/harmony-release.sh` then `scripts/harmony-install.sh`: signs, installs, enables and switches to ViPi.
 
 ## Release package on Linux (no DevEco)
 
@@ -75,7 +73,7 @@ DevEco Studio only exists for Windows and macOS. From Linux, sign with an AppGal
 
 The build runs in a bubblewrap sandbox that cannot see the signing keys; it has network access only the first time, when
 hvigor fetches pnpm. Signing happens outside it. The result is in `/var/tmp/vipi-harmony-release/dist`
-(`HARMONY_RELEASE_DIR`). The Mac script `scripts/harmony-release-mac.sh` does the same with DevEco Studio.
+(`HARMONY_RELEASE_DIR`).
 
 The same tools contain the emulator, also without a window: `emulator/Emulator -help`. It installs the unsigned HAP from
 the release build with `hdc install`; `hdc shell ime -e dev.t43.vipi [-f]` turns the keyboard on in basic or full
@@ -84,8 +82,8 @@ experience mode.
 ## Build and test on Linux (no DevEco)
 
 ```sh
-# Rust bridge → entry/libs (needs the OpenHarmony SDK and rustup targets *-unknown-linux-ohos)
-OHOS_SDK=<sdk>/linux/<api> scripts/harmony-native.sh
+# Rust bridge → entry/libs (needs rustup targets *-unknown-linux-ohos and the SDK in Huawei's tools or the public one)
+OHOS_SDK=<command-line-tools>/sdk/default/openharmony scripts/harmony-native.sh
 # ArkTS compile check of an unsigned HAP against the public OpenHarmony SDK of the same API level
 OHOS_SDK_ROOT=<sdk>/linux HVIGOR_NODE_MODULES=<dir>/node_modules scripts/harmony-build.sh
 # keyboard logic with the real engine; `render` also draws the keyboard into test/out/*.png; VIPI_CLIP=<wav> adds voice

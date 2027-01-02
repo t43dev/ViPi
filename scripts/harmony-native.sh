@@ -2,7 +2,7 @@
 # Build libvipi.so (Rust core + NAPI bridge) for the HarmonyOS keyboard and copy it into harmony/entry/libs/.
 # Needs the OpenHarmony SDK (API 26) and the Rust ohos targets:
 #   rustup target add aarch64-unknown-linux-ohos x86_64-unknown-linux-ohos
-#   OHOS_SDK=<sdk>/linux/<api> scripts/harmony-native.sh      (that folder holds native/, ets/, toolchains/)
+#   OHOS_SDK=<command-line-tools>/sdk/default/openharmony scripts/harmony-native.sh   (the folder that holds native/)
 set -euo pipefail
 cd "$(dirname "$0")/../harmony/native"
 : "${OHOS_SDK:?set OHOS_SDK to the SDK API folder that contains native/}"
